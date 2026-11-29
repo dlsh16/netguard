@@ -50,6 +50,16 @@ async def init_db():
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.73','Agent 관리 IP 검증 및 점검 PDF','Windows/Linux Agent 및 중앙 서버 갱신 필요',
+                    $1::jsonb,'system','2026-11-30'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.73')''',
+                json.dumps(['Agent/APIs: APIPA 주소 등록 차단, 동일 Agent ID의 IP 교정 시 이력 유지',
+                            'agent/manage_agent_config.ps1: 비밀값 없는 IP 조회 및 report_ip 변경',
+                            'backend/security/check_pdf.py, api/check_pdf_routes.py: 한글 점검 PDF 다운로드',
+                            'frontend/index.html, js/operations.js, css/operations.css: PDF 버튼 및 관리 IP 경고',
+                            'requirements.txt, backend/assets/fonts: 폐쇄망 PDF 구성 요소',
+                            'docs/GUIDE.md: Windows/Rocky 설치·운영 및 Impeccable 디자인 검토'],ensure_ascii=False))
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.69','Agent 자동 연결 및 서버 점검 개편','수동 업로드 보고서 삭제 포함',
                     $1::jsonb,'system','2026-11-29'::timestamptz
                 WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.69')''',

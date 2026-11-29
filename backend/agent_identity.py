@@ -1,5 +1,6 @@
 """Stable agent identity; IP/name conflicts must not merge device histories."""
 from typing import Optional
+import ipaddress
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -7,6 +8,14 @@ from pydantic import BaseModel, Field
 
 class AgentIdentity(BaseModel):
     agent_id: Optional[str] = Field(default=None, pattern=r'^[0-9a-f]{64}$')
+
+
+def validate_agent_address(value):
+    address = ipaddress.ip_address(str(value))
+    checked = getattr(address, 'ipv4_mapped', None) or address
+    if checked.is_link_local or checked.is_unspecified or checked.is_loopback or checked.is_multicast or checked.is_reserved or (checked.version == 4 and checked.packed[0] == 0):
+        raise ValueError('Agent IP must be a unicast management address, not APIPA/link-local, loopback, unspecified or multicast. Check the Agent route/report_ip.')
+    return str(address)
 
 
 async def init_agent_identity_schema(conn):

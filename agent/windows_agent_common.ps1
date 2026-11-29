@@ -38,8 +38,10 @@ function Test-AgentIPv4 {
     param([string]$Address)
     $parsed = $null
     if (-not [Net.IPAddress]::TryParse($Address, [ref]$parsed)) { return $false }
-    return $parsed.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and
-        $Address -notmatch '^(127\.|169\.254\.|0\.)'
+    if ($parsed.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { return $false }
+    $bytes = $parsed.GetAddressBytes()
+    return $bytes[0] -gt 0 -and $bytes[0] -lt 224 -and $bytes[0] -ne 127 -and
+        -not ($bytes[0] -eq 169 -and $bytes[1] -eq 254)
 }
 
 function Get-AgentIPv4 {
@@ -47,18 +49,22 @@ function Get-AgentIPv4 {
     if ($ServerUrl) {
         if ($ServerUrl -notmatch '^https?://') { $ServerUrl = 'http://' + $ServerUrl }
         $target = [Uri]$ServerUrl
+        $localTest = @('localhost','127.0.0.1') -contains $target.DnsSafeHost
         $remote = @([Net.Dns]::GetHostAddresses($target.DnsSafeHost) | Where-Object { $_.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork })
         if ($remote.Count -eq 0) { throw 'NetGuard server has no IPv4 route target' }
         $socket = New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Dgram, [Net.Sockets.ProtocolType]::Udp)
         try {
             if ($ReportIP) {
                 $address = [Net.IPAddress]::Parse($ReportIP)
-                if ($address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
-                    $ReportIP -match '^(0\.|169\.254\.|22[4-9]\.|23[0-9]\.)') { throw 'report_ip must be a local unicast IPv4 address' }
+                if (-not (Test-AgentIPv4 $ReportIP) -and -not ($localTest -and [Net.IPAddress]::IsLoopback($address))) { throw 'report_ip must be a local unicast IPv4 address (not APIPA/loopback/multicast).' }
                 $socket.Bind((New-Object Net.IPEndPoint($address, 0)))
             }
             $socket.Connect((New-Object Net.IPEndPoint($remote[0], $target.Port)))
-            return $socket.LocalEndPoint.Address.ToString()
+            $selected = $socket.LocalEndPoint.Address.ToString()
+            if (-not (Test-AgentIPv4 $selected) -and -not ($localTest -and [Net.IPAddress]::IsLoopback($socket.LocalEndPoint.Address))) {
+                throw "NetGuard route selected an unusable address: $selected. Check DHCP, adapter and route, or configure a locally assigned report_ip. No registration sent."
+            }
+            return $selected
         } finally { $socket.Dispose() }
     }
     if (Get-Command Get-NetIPAddress -ErrorAction SilentlyContinue) {

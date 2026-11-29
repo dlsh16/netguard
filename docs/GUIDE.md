@@ -2,7 +2,9 @@
 
 > v1.2.69 / 2026-11-29 최신 안내: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md). 중앙 서버를 먼저 갱신합니다. 기존 업로드 보고서는 첫 기동 시 영구 삭제되므로 DB와 보고서 저장소를 먼저 백업하세요. 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
 
-> 배포 버전: 1.2.72 (Windows Agent 기동 검증·권한 진단) | 최종 업데이트: 2026-11-29
+> 배포 버전: 1.2.73 (Agent IP 검증·점검 PDF) | 최종 업데이트: 2026-11-30
+
+> v1.2.73: [Agent 관리 IP 교정·점검 PDF 설치/운영](IP_PDF_UPDATE_v1.2.73.md). 중앙 서버에 ReportLab 오프라인 의존성과 포함 글꼴을 설치하고 소스/Agent를 갱신합니다. APIPA 등록 차단, 동일 ID 이력 유지, PDF 다운로드를 추가했습니다. [Impeccable 전면 검토 결과](DESIGN_AUDIT_v1.2.73.md)는 전체 테마 변경과 구분합니다. 실제 운영 IP·수신값은 가이드의 조회 절차로 확인해야 합니다.
 
 > v1.2.72: SYSTEM/Administrators 권한·설정·로그 접근을 기동 전에 검사하고, 로그 미갱신을 실패로 반환합니다. `267009`는 작업 실행 중이며 전송 성공이 아닙니다. 확인된 권한 누락만 운영자가 복구하는 [Windows 파일 접근 권한 복구](AGENT_LIFECYCLE_GUIDE.md#windows-파일-접근-권한-복구)를 추가했습니다. 중앙 서버/DB/Linux Agent 변경은 없습니다.
 
@@ -608,6 +610,17 @@ kakao_channel_token: "채널토큰"
 ---
 
 ## 13. 업데이트 내역
+
+### v1.2.73 (2026-11-30, Agent 관리 IP 및 서버 점검 PDF)
+
+- 변경 파일: `agent/windows_agent_common.ps1`, `netguard_agent.py`, `manage_agent_config.ps1`: 전송 주소 검증, 안전한 상태 조회 및 report_ip 수정. 설치/수집 보고 버전 1.2.73.
+- 변경 파일: `backend/agent_identity.py`, `api/agent_routes.py`, `software_inventory.py`, `api/check_job_routes.py`: APIPA 등 비관리 주소 수신 차단 및 표시. 기존 Agent ID와 이력 보존, 자동 이름 병합 없음.
+- 추가 파일: `backend/security/check_pdf.py`, `api/check_pdf_routes.py`, `backend/assets/fonts/*`; 변경 `check_reports.py`, `app.py`, `database.py`, `requirements.txt`: 점검 결과 PDF, 서버 정보 스냅샷, 한글 글꼴, 동시 생성 제한, 업데이트 내역.
+- 변경 파일: `frontend/index.html`, `js/dashboard.js`, `js/operations.js`, `css/operations.css`: 실행 이력/상세 PDF 버튼, IP 경고, 실패/로딩 상태, 캐시 버전.
+- 관련 회귀 테스트와 `scripts/preview_check_pdf.py`, `audit_operations_ui.cjs` 추가. 운영자 읽기 다운로드 허용, 기존 점검 실행 권한 유지.
+- Windows/Rocky 설치·운영 가이드 갱신. 서버에는 새 PDF Python 의존성이 필요하며 ZIP에 wheel은 포함되지 않는다. Agent에는 PDF 패키지 설치 불필요.
+- 디자인은 Impeccable 기준으로 13개 메뉴+로그인 점검. 기존 대비·키보드·모바일·마지막 갱신 표시 문제는 별도 개선 대상으로 문서화했다. 운영 장비에 원격 배포하거나 정상 수신을 검증한 것은 아니다.
+- 검증: 전체 회귀 테스트 150개 중 139개 통과, Linux 컨테이너 전용 11개 제외. 상세 검증 범위와 기존 NVD 테스트의 일시적 파일명 충돌은 이번 배포 운영 가이드에 기록했다.
 
 ### v1.2.72 (2026-11-29, Windows Agent 기동 검증 핫픽스)
 

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, field_validator, model_validator
-from agent_identity import AgentIdentity
+from agent_identity import AgentIdentity, validate_agent_address
 
 
 Source = Literal['registry', 'rpm', 'dpkg', 'process', 'tomcat', 'configured']
@@ -31,6 +31,12 @@ class SoftwareReport(AgentIdentity):
     items: list[SoftwareItem] = Field(default_factory=list, max_length=10000)
     complete_sources: list[Source] = Field(default_factory=list, max_length=6)
     errors: list[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator('ip_address')
+    @classmethod
+    def management_address(cls, value):
+        validate_agent_address(value)
+        return value
 
     @field_validator('collected_at')
     @classmethod

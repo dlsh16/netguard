@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from api.routes import _require_admin
 from database import get_db_pool
 from security.check_reports import parse_report, save_report
+from agent_identity import validate_agent_address
 
 router = APIRouter(tags=['remote-checks'])
 logger = logging.getLogger('netguard.check_jobs')
@@ -43,7 +44,16 @@ async def servers():
             FROM devices d LEFT JOIN agent_check_access a ON a.device_id=d.id
             LEFT JOIN LATERAL (SELECT * FROM agent_check_jobs WHERE device_id=d.id ORDER BY id DESC LIMIT 1) j ON TRUE
             WHERE d.type='server' AND d.enabled ORDER BY d.name''')
-    return [dict(r) for r in rows]
+    result = []
+    for row in rows:
+        item = dict(row)
+        try:
+            validate_agent_address(item['ip_address'])
+            item['address_valid'] = True
+        except ValueError:
+            item['address_valid'] = False
+        result.append(item)
+    return result
 
 
 @router.post('/api/security/checks/agents/{device_id}/enroll')
@@ -70,6 +80,11 @@ async def create_job(device_id:int,body:NewJob,request:Request):
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_check_job'),$1)",device_id)
         await expire_jobs(conn)
+        address = await conn.fetchval('SELECT host(ip_address) FROM devices WHERE id=$1', device_id)
+        try:
+            validate_agent_address(address)
+        except ValueError:
+            raise HTTPException(409, '서버 관리 IP를 확인하세요. Agent report_ip 교정 후 다시 점검할 수 있습니다.') from None
         available = await conn.fetchval('''SELECT a.device_id FROM agent_check_access a JOIN devices d ON d.id=a.device_id
             WHERE a.device_id=$1 AND d.enabled AND d.snmp_version='agent' AND a.last_seen>NOW()-INTERVAL '5 minutes' ''',device_id)
         if not available:

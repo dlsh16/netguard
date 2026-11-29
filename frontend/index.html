@@ -6,7 +6,7 @@
   <title>SNMP 통합 모니터링 대시보드</title>
   <link rel="stylesheet" href="css/style.css?v=20260616-1" />
   <link rel="stylesheet" href="css/security-search.css?v=20261105-1" />
-  <link rel="stylesheet" href="css/operations.css?v=1.2.69" />
+  <link rel="stylesheet" href="css/operations.css?v=1.2.73" />
   <link rel="stylesheet" href="css/software-inventory.css?v=1.2.63" />
   <script src="js/chart.umd.min.js"></script>
   <script>
@@ -526,21 +526,24 @@
         <section class="ops-check-section">
           <header class="ops-heading"><h2>서버별 원격 점검</h2><button id="ops-check-refresh" class="btn-secondary" title="새로고침"><i data-lucide="refresh-cw"></i></button></header>
           <div id="ops-check-error" class="ops-error" role="alert" hidden></div>
-          <div class="ops-table-scroll"><table class="data-table"><thead><tr><th>서버명</th><th>IP</th><th>Agent 연결</th><th>최근 작업</th><th>액션</th></tr></thead><tbody id="ops-check-servers"></tbody></table></div>
+          <div class="ops-table-scroll" tabindex="0" role="region" aria-label="서버 점검 연결 상태 표"><table class="data-table"><thead><tr><th>서버명</th><th>IP</th><th>Agent 연결</th><th>최근 작업</th><th>액션</th></tr></thead><tbody id="ops-check-servers"></tbody></table></div>
           <form id="ops-check-filter" class="ops-toolbar"><select id="ops-check-device" aria-label="조회 서버"><option value="">전체 서버</option></select><label>시작일 <input id="ops-check-from" type="date" /></label><label>종료일 <input id="ops-check-to" type="date" /></label><button class="btn-secondary" type="submit"><i data-lucide="search"></i>조회</button></form>
-          <div class="ops-table-scroll"><table class="data-table"><thead><tr><th>서버 / IP</th><th>유형</th><th>요청 일시</th><th>실행 일시</th><th>완료 일시</th><th>상태 / 결과</th></tr></thead><tbody id="ops-check-jobs"></tbody></table></div>
+          <div class="ops-table-scroll" tabindex="0" role="region" aria-label="서버 점검 실행 이력 표"><table class="data-table"><thead><tr><th>서버 / IP</th><th>유형</th><th>요청 일시</th><th>실행 일시</th><th>완료 일시</th><th>상태 / 결과</th></tr></thead><tbody id="ops-check-jobs"></tbody></table></div>
           <footer class="ops-toolbar"><button id="ops-job-prev" class="btn-secondary" title="이전 이력" aria-label="이전 이력"><i data-lucide="chevron-left"></i></button><span id="ops-job-page"></span><button id="ops-job-next" class="btn-secondary" title="다음 이력" aria-label="다음 이력"><i data-lucide="chevron-right"></i></button></footer>
         </section>
         <dialog id="ops-token-dialog" class="ops-dialog"><header class="ops-heading"><h2>서버별 원격 점검 연결키</h2><button id="ops-token-close" class="btn-secondary" title="닫기" aria-label="닫기"><i data-lucide="x"></i></button></header><pre id="ops-token-value"></pre></dialog>
 
 
-        <div class="chart-card" style="margin-top:12px">
-          <div class="card-header"><span class="card-title" id="check-detail-title">점검 상세 결과</span></div>
+        <section class="ops-check-detail" aria-labelledby="check-detail-title">
+          <header class="ops-heading"><h2 id="check-detail-title">점검 상세 결과</h2><button id="ops-check-pdf" class="btn-secondary" hidden><i data-lucide="download"></i>PDF 다운로드</button></header>
+          <div id="ops-pdf-status" role="status" aria-live="polite"></div>
+          <div class="ops-table-scroll" tabindex="0" role="region" aria-label="점검 상세 결과 표">
           <table class="data-table">
             <thead><tr><th>상태</th><th>서버</th><th>항목</th><th>분류</th><th>상세</th><th>조치권고</th></tr></thead>
             <tbody id="check-results-tbody"></tbody>
           </table>
-        </div>
+          </div>
+        </section>
       </div>
 
       <!-- ===== EVENTS PAGE ===== -->
@@ -881,9 +884,9 @@
   </div>
 
   <script src="js/lucide.min.js?v=1.8.0"></script>
-  <script src="js/dashboard.js?v=1.2.69"></script>
+  <script src="js/dashboard.js?v=1.2.73"></script>
   <script src="js/software-inventory.js?v=1.2.63"></script>
   <script src="js/security-search.js?v=20261107-2"></script>
-  <script src="js/operations.js?v=1.2.69"></script>
+  <script src="js/operations.js?v=1.2.73"></script>
 </body>
 </html>

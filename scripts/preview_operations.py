@@ -9,7 +9,7 @@ sys.path[:0]=[str(ROOT/'backend'),str(ROOT/'tests')]
 import uvicorn
 import preview_security_search as base
 from test_operations import OperationsApiTests,RSS,CSV
-from api import check_job_routes,advisory_routes,asset_routes,routes
+from api import check_job_routes,advisory_routes,asset_routes,routes,check_pdf_routes
 from security.advisories import parse_rss,save_advisories
 from security.check_reports import save_report
 
@@ -28,6 +28,7 @@ async def lifespan(app):
             await conn.execute("INSERT INTO agent_check_jobs(device_id,run_type,requested_by,status,started_at,completed_at,detail) VALUES(2,'maintenance','preview','completed',NOW()-INTERVAL '10 minutes',NOW(),'샘플 실행 이력')")
             report=await save_report(conn,'sample.csv',CSV,{'device_id':2,'hostname':'서버 B','run_type':'maintenance'})
             await conn.execute('UPDATE agent_check_jobs SET run_id=$1 WHERE device_id=2',report['id'])
+            await conn.execute("INSERT INTO devices(name,type,ip_address,snmp_version,os_version) VALUES('IP 확인 샘플','server','169.254.200.184','agent','Windows')")
             base.DEVICES=[dict(r) for r in await conn.fetch('SELECT id,name,type,host(ip_address) AS ip_address,os_version,snmp_version FROM devices')]
         yield
     finally:
@@ -46,6 +47,7 @@ base.preview.router.lifespan_context=lifespan
 base.preview.include_router(check_job_routes.router)
 base.preview.include_router(advisory_routes.router)
 base.preview.include_router(asset_routes.router)
+base.preview.include_router(check_pdf_routes.router)
 
 @base.preview.get('/api/security/checks/runs')
 async def runs(): return []

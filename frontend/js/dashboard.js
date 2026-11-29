@@ -1421,6 +1421,8 @@ function renderCheckServerSummary() {
 async function showCheckRunResults(id, title) {
   const tbody = document.getElementById('check-results-tbody');
   if (!tbody) return;
+  const pdfButton = document.getElementById('ops-check-pdf');
+  if (pdfButton) { pdfButton.hidden=true; delete pdfButton.dataset.pdf; }
   setEl('check-detail-title', `점검 상세 결과 - ${title || id}`);
   tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px">불러오는 중...</td></tr>';
   try {
@@ -1429,6 +1431,7 @@ async function showCheckRunResults(id, title) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px">상세 결과 없음</td></tr>';
       return;
     }
+    if (pdfButton) { pdfButton.dataset.pdf=String(id); pdfButton.hidden=false; }
     tbody.innerHTML = rows.map(r => `<tr>
       <td>${checkStatusBadge(r.result_status)}</td>
       <td style="font-weight:600">${escapeHtml(r.hostname || '--')}</td>

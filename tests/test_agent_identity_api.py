@@ -91,6 +91,23 @@ class IdentityApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.pool.fetchval('SELECT name FROM users'), 'preserved-admin')
         self.assertEqual((await self.inventory()).status_code, 409)
 
+    async def test_invalid_addresses_never_create_or_change_devices(self):
+        await self.register()
+        for address in ('169.254.200.184', '169.254.22.176', '::ffff:169.254.92.37', 'fe80::1', '::1', '0.0.0.0', '224.0.0.1'):
+            for send in (self.register, self.metrics, self.inventory):
+                response = await send(ip=address)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM devices'), 1)
+        self.assertEqual(str(await self.pool.fetchval('SELECT ip_address FROM devices')), '192.0.2.1')
+
+    async def test_old_apipa_record_corrected_only_by_same_identity(self):
+        device = (await self.register()).json()['device_id']
+        await self.pool.execute("UPDATE devices SET ip_address='169.254.200.184' WHERE id=$1", device)
+        response = await self.register(ip='192.0.2.199')
+        self.assertEqual(response.json()['device_id'], device)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM devices'), 1)
+        self.assertEqual(str(await self.pool.fetchval('SELECT ip_address FROM devices')), '192.0.2.199')
+
     async def test_adopts_legacy_by_exact_ip_but_never_by_name_only(self):
         old = await self.register(identity=None)
         updated = await self.register()

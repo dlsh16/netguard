@@ -229,6 +229,7 @@ def parse_report(filename: str, data: bytes, options: Optional[Dict[str, Any]] =
             "category": _first(row, "분류", "Category") or "General",
             "severity": _normalize_severity(_first(row, "위험도", "Severity"), status),
             "status": status,
+            "raw_status": raw_status,
             "value": _first(row, "상세내용", "상세 내용", "Value", "Detail"),
             "evidence": _first(row, "판단기준", "판단 기준", "Evidence"),
             "recommendation": _first(row, "조치권고사항", "조치 권고사항", "Recommendation"),
@@ -301,7 +302,10 @@ async def save_report(conn, filename: str, data: bytes, options: Optional[Dict[s
         run_type,
         info.get("source_tool") or "agent-report",
         filename,
-        json.dumps({"report_date": info.get("report_date")}, ensure_ascii=False),
+        json.dumps({"report_date": info.get("report_date"),
+                    "hostname": options.get("hostname") or info.get("hostname"),
+                    "ip_address": options.get("ip_address") or info.get("ip_address"),
+                    "os_type": options.get("os_type") or info.get("os_type")}, ensure_ascii=False),
     )
     if options.get('started_at'):
         await conn.execute('UPDATE check_runs SET started_at=$2 WHERE id=$1',run_id,options['started_at'])

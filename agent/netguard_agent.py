@@ -467,11 +467,16 @@ def local_ip(server_url=None, report_ip=None) -> str:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
         if report_ip:
             address = ipaddress.IPv4Address(report_ip)
-            if address.is_unspecified or address.is_multicast or address.is_link_local:
+            if address.packed[0] == 0 or address.is_unspecified or address.is_multicast or address.is_link_local or address.is_reserved or (
+                address.is_loopback and target.hostname not in ('localhost', '127.0.0.1')):
                 raise ValueError('report_ip must be a local unicast IPv4 address')
             connection.bind((str(address), 0))
         connection.connect((target.hostname, port))
-        return connection.getsockname()[0]
+        selected = ipaddress.IPv4Address(connection.getsockname()[0])
+        if selected.packed[0] == 0 or selected.is_unspecified or selected.is_multicast or selected.is_link_local or selected.is_reserved or (
+                selected.is_loopback and target.hostname not in ('localhost', '127.0.0.1')):
+            raise ValueError('NetGuard route selected unusable address {}. Check DHCP/route or configure a locally assigned report_ip; no registration sent.'.format(selected))
+        return str(selected)
 
 # ── HTTP 전송 ─────────────────────────────────────────────────────────────────
 def post_json(url: str, data: dict, api_key: str, timeout: int = 10) -> dict:
@@ -626,7 +631,7 @@ class SoftwareInventoryWorker:
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(SCRIPT_DIR),
                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if IS_WINDOWS else 0)
         self.started = now
-        self.logger.info('Software inventory started in background (agent 1.2.69)')
+        self.logger.info('Software inventory started in background (agent 1.2.73)')
 
 
 def run_agent(cfg, logger):

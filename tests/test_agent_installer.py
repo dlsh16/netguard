@@ -87,6 +87,18 @@ class AgentInstallerTests(unittest.TestCase):
         """)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
+    def test_management_ipv4_rejects_apipa_and_special_addresses(self):
+        result = self.powershell("""
+        foreach($ip in @('169.254.200.184','0.0.0.0','127.0.0.1','224.0.0.1','255.255.255.255','::1','not-an-ip')) {
+            if(Test-AgentIPv4 $ip) { throw ('Invalid IP accepted: '+$ip) }
+        }
+        foreach($ip in @('10.60.8.199','192.0.2.10','172.16.1.1')) {
+            if(-not (Test-AgentIPv4 $ip)) { throw ('Valid IP rejected: '+$ip) }
+        }
+        'PASS'
+        """)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
     def test_lifecycle_keys_are_unique_preserved_and_do_not_target_other_processes(self):
         result=self.powershell("""
         . (Join-Path (Split-Path '"""+str(ROOT/'agent/windows_agent_common.ps1').replace("'","''")+"""') 'agent_lifecycle.ps1')
@@ -164,6 +176,33 @@ class AgentInstallerTests(unittest.TestCase):
             self.assertNotIn(b'Preflight passed',result.stdout)
             self.assertNotIn(b'SECRET_SENTINEL_CONFIG',result.stderr+result.stdout)
             self.assertEqual(path.read_text(encoding='ascii'),raw)
+
+    def test_report_ip_tool_preserves_identity_tokens_and_readonly_status(self):
+        live=self.folder/'installed'; live.mkdir()
+        config=live/'agent_config.json'
+        original=dict(server_url='http://192.0.2.1:8000',hostname='fixture',api_key='SECRET_SENTINEL',interval=60,
+                      agent_id='b'*64,remote_checks=dict(enabled=True,token='c'*64),report_ip='169.254.1.1')
+        config.write_text(json.dumps(original),encoding='utf-8')
+        literal=lambda p:str(p).replace("'","''")
+        script=self.folder/'manage_agent_config.ps1'
+        script.write_text(script.read_text(encoding='utf-8').replace("$folder='C:\\NetGuard-Agent'","$folder='"+literal(live)+"'"),encoding='utf-8-sig')
+        with (self.folder/'agent_lifecycle.ps1').open('a',encoding='utf-8-sig') as f:
+            f.write("\nfunction Test-AgentAdministrator { $true }\nfunction Assert-AgentInstallPath {}\nfunction Backup-AgentInstallation { 'fixture-only-backup' }\n")
+        with (self.folder/'windows_agent_common.ps1').open('a',encoding='ascii') as f:
+            f.write("\nfunction Get-AgentIPv4 { param($ServerUrl,$ReportIP) if($ReportIP -eq '192.0.2.199'){return $ReportIP};throw 'bad route fixture' }\nfunction Get-WmiObject { [pscustomobject]@{Description='fixture';IPAddress='192.0.2.199'} }\n")
+        args=['powershell.exe','-NoProfile','-NonInteractive','-File',str(script)]
+        before=config.read_bytes()
+        status=subprocess.run(args+['-ShowStatus'],capture_output=True,timeout=20)
+        self.assertEqual(status.returncode,0,status.stderr)
+        self.assertEqual(config.read_bytes(),before)
+        for secret in (b'SECRET_SENTINEL',b'c'*64,b'b'*64):self.assertNotIn(secret,status.stdout+status.stderr)
+        bad=subprocess.run(args+['-ReportIP','169.254.1.1'],capture_output=True,timeout=20)
+        self.assertNotEqual(bad.returncode,0)
+        self.assertEqual(config.read_bytes(),before)
+        changed=subprocess.run(args+['-ReportIP','192.0.2.199'],capture_output=True,timeout=20)
+        self.assertEqual(changed.returncode,0,changed.stderr)
+        original['report_ip']='192.0.2.199'
+        self.assertEqual(json.loads(config.read_text(encoding='utf-8-sig')),original)
 
     def test_uninstall_elevation_preserves_path_switches_and_child_exit(self):
         helper=str(self.folder/'agent_lifecycle.ps1').replace("'","''")

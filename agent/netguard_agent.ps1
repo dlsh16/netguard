@@ -315,7 +315,7 @@ function Update-SoftwareInventoryWorker {
         & $path -Send -ReportIP $ip -AgentId $id
     } -ArgumentList $helper, $Config._report_ip, $Config._agent_id
     $script:SoftwareInventoryStarted = Get-Date
-    Write-Log 'INFO' 'Software inventory started in background (agent 1.2.69)'
+    Write-Log 'INFO' 'Software inventory started in background (agent 1.2.73)'
 }
 
 function Start-AgentMain {

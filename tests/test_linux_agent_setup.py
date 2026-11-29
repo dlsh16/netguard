@@ -96,6 +96,16 @@ class LinuxSetupTests(unittest.TestCase):
             self.assertRaises(OSError, netguard_agent.local_ip, 'http://192.0.2.1:8000')
         connection.__exit__.assert_called_once()
 
+    def test_route_selected_apipa_is_rejected_before_reporting(self):
+        for address in ('169.254.200.184', '0.0.0.0', '0.0.0.1', '224.0.0.1', '255.255.255.255', '127.0.0.1'):
+            connection = MagicMock()
+            connection.__enter__.return_value = connection
+            connection.getsockname.return_value = (address, 12345)
+            with patch.object(netguard_agent.socket, 'socket', return_value=connection):
+                with self.assertRaises(ValueError, msg=address):
+                    netguard_agent.local_ip('http://192.0.2.1:8000')
+            connection.__exit__.assert_called_once()
+
     def test_security_subprocess_uses_python36_arguments(self):
         with tempfile.TemporaryDirectory() as directory:
             cfg = {'security_checks': {'enabled': True, 'scripts': [{'command': ['true'], 'output_dir': directory}]}}

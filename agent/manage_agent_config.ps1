@@ -1,13 +1,29 @@
 #Requires -Version 5.1
 # Run from an Administrator PowerShell window. Never prints configuration credentials.
-param([string]$BackupPath,[switch]$SetRemoteKey)
+param([string]$BackupPath,[switch]$SetRemoteKey,[string]$ReportIP,[switch]$ShowStatus)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'agent_lifecycle.ps1')
+. (Join-Path $PSScriptRoot 'windows_agent_common.ps1')
 if (-not (Test-AgentAdministrator)) { throw 'Open an Administrator PowerShell window to manage protected Agent settings.' }
 $folder='C:\NetGuard-Agent'
 $target=Join-Path $folder 'agent_config.json'
 Assert-AgentInstallPath $folder
-if (-not $BackupPath -and -not $SetRemoteKey) {
+if ($ShowStatus) {
+    $cfg=Read-AgentInstallConfig $target
+    $selected=''; $routeError=''
+    $server=[Uri]$cfg.server_url
+    $safeServer=$server.Scheme+'://'+$server.DnsSafeHost+':'+$server.Port
+    try { $selected=Get-AgentIPv4 -ServerUrl $cfg.server_url -ReportIP $cfg.report_ip }
+    catch { $routeError='Route/IP validation failed. Check the local adapters, server URL and report_ip.' }
+    [pscustomobject]@{ComputerName=$env:COMPUTERNAME;ConfiguredHostname=$cfg.hostname;Server=$safeServer;
+        ConfiguredIP=$cfg.report_ip;SelectedIP=$selected;RouteError=$routeError;RemoteEnabled=$cfg.remote_checks.enabled;
+        KeyConfigured=([string]$cfg.remote_checks.token -cmatch '^[0-9a-f]{64}$')}
+    Get-WmiObject Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=TRUE' |
+        Select-Object Description,IPAddress,DefaultIPGateway,DHCPEnabled
+    Write-Host 'Read-only status. No files, services or keys changed; server receipt must be checked separately.'
+    return
+}
+if (-not $BackupPath -and -not $SetRemoteKey -and -not $PSBoundParameters.ContainsKey('ReportIP')) {
     $backups=Join-Path $env:ProgramData 'NetGuard-Agent-Backups'
     $found=$false
     if (Test-Path -LiteralPath $backups) {
@@ -43,6 +59,13 @@ if ($SetRemoteKey) {
     $cfg | Add-Member -NotePropertyName remote_checks -NotePropertyValue @{enabled=$true;token=$key} -Force
     $json=$cfg | ConvertTo-Json -Depth 100
     $key=$null
+}
+if ($PSBoundParameters.ContainsKey('ReportIP')) {
+    if (-not (Test-AgentIPv4 $ReportIP)) { throw 'Use a valid local management IPv4 address, not APIPA/loopback/multicast. No files changed.' }
+    $selected=Get-AgentIPv4 -ServerUrl $cfg.server_url -ReportIP $ReportIP
+    if ($selected -ne $ReportIP) { throw 'Requested report_ip was not selected. No files changed.' }
+    $cfg | Add-Member -NotePropertyName report_ip -NotePropertyValue $selected -Force
+    $json=$cfg | ConvertTo-Json -Depth 100
 }
 $null=ConvertFrom-AgentConfigJson -Json $json -Path $target
 # Preserve even the damaged file in an administrator-only backup before replacing it.

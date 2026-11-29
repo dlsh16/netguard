@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, field_validator
 from database import get_db_pool
 from event_utils import save_event_once
 from software_inventory import SoftwareReport, save_inventory
-from agent_identity import AgentIdentity, report_device
+from agent_identity import AgentIdentity, report_device, validate_agent_address
 
 logger = logging.getLogger("netguard.agent")
 
@@ -39,7 +39,7 @@ class AgentAddress(AgentIdentity):
     @field_validator('ip_address')
     @classmethod
     def valid_address(cls, value):
-        return str(ipaddress.ip_address(value))
+        return validate_agent_address(value)
 
 
 class RegisterRequest(AgentAddress):

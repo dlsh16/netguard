@@ -20,7 +20,7 @@ sys.path.insert(0,str(ROOT/'backend'))
 import asyncpg
 import httpx
 from fastapi import FastAPI, Request
-from api import check_job_routes, advisory_routes, asset_routes, routes, agent_routes
+from api import check_job_routes, advisory_routes, asset_routes, routes, agent_routes, check_pdf_routes
 from operations_schema import init_operations_schema
 from security import check_reports
 from security.advisories import parse_rss, match_reason, save_advisories
@@ -117,7 +117,7 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             await init_agent_identity_schema(c)
             await init_operations_schema(c)
             await init_operations_schema(c)
-        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes,agent_routes)]
+        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes,agent_routes,check_pdf_routes)]
         for p in self.patches:p.start()
         self.temp=tempfile.TemporaryDirectory()
         p=patch.object(check_reports,'REPORT_STORAGE_DIR',Path(self.temp.name));p.start();self.patches.append(p)
@@ -128,6 +128,7 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             return await call_next(request)
         app.include_router(check_job_routes.router);app.include_router(advisory_routes.router);app.include_router(asset_routes.router)
         app.include_router(agent_routes.router)
+        app.include_router(check_pdf_routes.router)
         app.add_api_route('/api/security/checks/reports',routes.upload_check_report,methods=['POST'])
         app.add_api_route('/api/security/checks/reports/json',routes.upload_check_report_json,methods=['POST'])
         self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test')
@@ -139,6 +140,34 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         await self.pool.close()
         await self.admin.execute('DROP SCHEMA '+self.schema+' CASCADE')
         await self.admin.close()
+
+    async def test_apipa_visible_and_check_dispatch_rejected(self):
+        await self.pool.execute("UPDATE devices SET ip_address='169.254.22.176' WHERE id=1")
+        rows = (await self.client.get('/api/security/checks/agents')).json()
+        self.assertFalse(next(r for r in rows if r['id']==1)['address_valid'])
+        self.assertTrue(next(r for r in rows if r['id']==2)['address_valid'])
+        result = await self.client.post('/api/security/checks/agents/1/jobs', json={'run_type':'security'})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM agent_check_jobs'), 0)
+
+    async def test_pdf_download_for_operator_snapshot_and_http_errors(self):
+        from pypdf import PdfReader
+        async with self.pool.acquire() as conn:
+            run = await check_reports.save_report(conn, 'remote_security_1.csv', CSV,
+                {'device_id':1, 'hostname':'점검 당시 서버', 'ip_address':'192.0.2.1', 'os_type':'Linux', 'run_type':'security'})
+        await self.pool.execute("UPDATE devices SET name='changed' WHERE id=1")
+        result = await self.client.get('/api/security/checks/runs/{}/pdf'.format(run['id']), headers={'X-Test-Role':'operator'})
+        self.assertEqual(result.status_code, 200, result.text[:100] if result.status_code!=200 else '')
+        self.assertEqual(result.headers['content-type'], 'application/pdf')
+        self.assertEqual(result.headers['cache-control'], 'no-store')
+        self.assertIn('attachment;', result.headers['content-disposition'])
+        text = ''.join(p.extract_text() for p in PdfReader(BytesIO(result.content)).pages)
+        self.assertIn('점검 당시 서버', text)
+        self.assertIn('취약점 점검', text)
+        self.assertIn('권한 점검', text)
+        self.assertEqual((await self.client.get('/api/security/checks/runs/999999/pdf')).status_code, 404)
+        async with check_pdf_routes._render_slot:
+            self.assertEqual((await self.client.get('/api/security/checks/runs/{}/pdf'.format(run['id']))).status_code, 429)
 
     async def enroll(self,device=1):
         r=await self.client.post('/api/security/checks/agents/{}/enroll'.format(device))

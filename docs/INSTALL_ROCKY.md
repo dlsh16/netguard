@@ -3,6 +3,8 @@
 
 # Rocky Linux 설치 및 운영 메뉴얼
 
+> v1.2.73 / 2026-11-30: [IP/PDF 설치 및 업데이트](IP_PDF_UPDATE_v1.2.73.md)를 우선 적용합니다. Rocky 중앙 서버의 실제 Python 버전/아키텍처에 맞는 `reportlab==4.4.9` 및 전이 wheel을 반입하고 포함 한글 글꼴을 배포합니다. 기존 config/data/DB를 초기화하거나 Python 버전을 변경하지 않습니다.
+
 > 2026-11-27 / v1.2.68: [RSS·원격 점검·XLSX·링크 감지 설치](OPERATIONS_UPDATE_GUIDE.md) 및 [Rocky 운영 메뉴얼](OPERATIONS_ROCKY.md)을 먼저 따른다. 중앙 서버부터 갱신하며 기존 DB/설정을 초기화하지 않는다. 아래는 이전 설치 이력이다.
 
 > 2026-11-08 / v1.2.66 추가: Linux Agent 신규 설치 시 NetGuard에 표시할 서버명을 입력할 수 있다. 빈 입력은 OS 호스트명, 입력값은 표시명으로 사용한다. OS 이름은 바꾸지 않으며 기존 업데이트는 저장된 이름을 보존한다. [신규 설치 및 기존 장비 이름 변경](agent_install_linux.md)을 참고한다.

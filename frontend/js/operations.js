@@ -6,6 +6,21 @@
   const statusNames = {queued:'대기',running:'실행 중',completed:'완료',failed:'실패',expired:'대기 만료',unknown:'결과 미확인',cancelled:'취소'};
   let advisoryPage=1, jobPage=1, nvd=false, lastAdvisory=0, lastChecks=0, busyChecks=false, advisoryRequest=0;
   const icons=()=>window.lucide?.createIcons();
+  const pdfBusy=new Set();
+  async function downloadPdf(button) {
+    const id=button.dataset.pdf;
+    if(pdfBusy.has(id))return;
+    pdfBusy.add(id);button.disabled=true;button.setAttribute('aria-busy','true');
+    const status=$('ops-pdf-status');status.textContent='PDF를 생성하고 있습니다.';
+    try {
+      const response=await fetch(`/api/security/checks/runs/${encodeURIComponent(id)}/pdf`,{headers:{Authorization:'Bearer '+localStorage.getItem('ng_token')}});
+      if(!response.ok){const problem=await response.json().catch(()=>({}));throw new Error(problem.detail||`PDF 다운로드 실패 (${response.status})`);}
+      const url=URL.createObjectURL(await response.blob());
+      const a=document.createElement('a');a.href=url;a.download=`NetGuard-점검결과-${id}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      status.textContent='PDF 다운로드를 시작했습니다.';
+    }catch(e){status.textContent=e.message;error('ops-check-error',e.message);}
+    finally{pdfBusy.delete(id);button.disabled=false;button.removeAttribute('aria-busy');}
+  }
   document.querySelectorAll('[data-page]').forEach(link=>link.addEventListener('click',()=>$('sidebar').classList.remove('mobile-open')));
   function error(id, value='') { $(id).textContent=value; $(id).hidden=!value; }
   async function advisories(force=false) {
@@ -31,8 +46,9 @@
     if(from)params.set('since',new Date(from+'T00:00:00').toISOString());
     if(to){const end=new Date(to+'T00:00:00');end.setDate(end.getDate()+1);params.set('until',end.toISOString());}
     const data=await api('/security/checks/jobs?'+params);
-    $('ops-check-jobs').innerHTML=data.items.map(j=>`<tr><td>${esc(j.name)}<br>${esc(j.ip_address)}</td><td>${j.run_type==='security'?'취약점 점검':'정기 점검'}</td><td>${date(j.requested_at)}</td><td>${date(j.started_at)}</td><td>${date(j.completed_at)}</td><td>${esc(statusNames[j.status]||j.status)} ${j.run_id?`<button class="btn-sm" data-run="${j.run_id}">결과</button>`:''}${j.status==='queued'&&isAdminUser()?`<button class="btn-sm" data-cancel="${j.id}">취소</button>`:''}<div>${esc(j.detail)}</div></td></tr>`).join('') || '<tr><td colspan="6">조회 기간에 실행 이력이 없습니다.</td></tr>';
+    $('ops-check-jobs').innerHTML=data.items.map(j=>`<tr><td>${esc(j.name)}<br>${esc(j.ip_address)}</td><td>${j.run_type==='security'?'취약점 점검':'정기 점검'}</td><td>${date(j.requested_at)}</td><td>${date(j.started_at)}</td><td>${date(j.completed_at)}</td><td>${esc(statusNames[j.status]||j.status)} <div class="ops-result-actions">${j.run_id?`<button class="btn-sm" data-run="${j.run_id}" title="점검 상세 결과"><i data-lucide="list-checks"></i>결과</button><button class="btn-sm" data-pdf="${j.run_id}" ${pdfBusy.has(String(j.run_id))?'disabled':''} title="점검 결과 PDF 다운로드"><i data-lucide="download"></i>PDF</button>`:''}${j.status==='queued'&&isAdminUser()?`<button class="btn-sm" data-cancel="${j.id}">취소</button>`:''}</div><div>${esc(j.detail)}</div></td></tr>`).join('') || '<tr><td colspan="6">조회 기간에 실행 이력이 없습니다.</td></tr>';
     $('ops-job-page').textContent=`${jobPage} 페이지`;$('ops-job-prev').disabled=jobPage===1;$('ops-job-next').disabled=!data.has_more;
+    icons();
   }
   async function checks(force=false){
     if(busyChecks||(!force&&Date.now()-lastChecks<15000))return;
@@ -45,7 +61,10 @@
       $('ops-check-servers').innerHTML=rows.map(d=>{
         const online=d.last_seen&&Date.now()-new Date(d.last_seen).getTime()<300000;
         const active=['queued','running'].includes(d.status);
-        return `<tr><td>${esc(d.name)}</td><td>${esc(d.ip_address)}</td><td>${d.snmp_version!=='agent'?'Agent 미설치':online?'연결됨':d.enrolled?'연결 대기':'연결키 미등록'}<br>${date(d.last_seen)}</td><td>${esc(statusNames[d.status]||'--')}</td><td><div class="ops-actions">${isAdminUser()&&d.snmp_version==='agent'?`<button class="btn-sm" data-check="security" data-device="${d.id}" ${!online||active?'disabled':''}><i data-lucide="shield-check"></i>취약점 점검</button><button class="btn-sm" data-check="maintenance" data-device="${d.id}" ${!online||active?'disabled':''}><i data-lucide="clipboard-check"></i>정기 점검</button><button class="btn-sm" data-enroll="${d.id}" ${active?'disabled':''} title="서버별 연결키 발급"><i data-lucide="key-round"></i>연결키</button>`:'--'}</div></td></tr>`;
+        const invalid=d.address_valid===false;
+        const blocked=invalid||!online||active;
+        const reason=invalid?'관리 IP 교정 필요':active?'기존 점검 진행 중':!online?'Agent 연결 필요':'';
+        return `<tr><td>${esc(d.name)}</td><td>${esc(d.ip_address)}${invalid?'<strong class="ops-ip-warning">관리 IP 확인 필요</strong>':''}</td><td>${d.snmp_version!=='agent'?'Agent 미설치':online?'연결됨':d.enrolled?'연결 대기':'연결키 미등록'}<br>${date(d.last_seen)}</td><td>${esc(statusNames[d.status]||'--')}</td><td><div class="ops-actions">${isAdminUser()&&d.snmp_version==='agent'?`<button class="btn-sm" data-check="security" data-device="${d.id}" ${blocked?'disabled':''} title="${reason||'취약점 점검 실행'}"><i data-lucide="shield-check"></i>취약점 점검</button><button class="btn-sm" data-check="maintenance" data-device="${d.id}" ${blocked?'disabled':''} title="${reason||'정기 점검 실행'}"><i data-lucide="clipboard-check"></i>정기 점검</button><button class="btn-sm" data-enroll="${d.id}" ${active?'disabled':''} title="서버별 연결키 발급"><i data-lucide="key-round"></i>연결키</button>`:'--'}</div></td></tr>`;
       }).join('')||'<tr><td colspan="5">등록 서버가 없습니다.</td></tr>';
       await jobs();lastChecks=Date.now();error('ops-check-error');icons();
     }catch(e){error('ops-check-error',e.message);}finally{busyChecks=false;}
@@ -66,6 +85,7 @@
   $('page-security-checks').addEventListener('click',async e=>{
     const button=e.target.closest('button');if(!button)return;
     try{
+      if(button.dataset.pdf){await downloadPdf(button);return;}
       if(button.dataset.run){await showCheckRunResults(Number(button.dataset.run),'원격 점검');$('check-detail-title').scrollIntoView({block:'start',behavior:'smooth'});return;}
       if(button.dataset.check){if(!confirm('이 서버에서 '+(button.dataset.check==='security'?'취약점 점검':'정기 점검')+'을 실행하시겠습니까? 점검 중 CPU/디스크 부하가 발생할 수 있습니다.'))return;button.disabled=true;await api(`/security/checks/agents/${button.dataset.device}/jobs`,'POST',{run_type:button.dataset.check});await checks(true);}
       if(button.dataset.enroll){if(!confirm('새 연결키를 발급하면 기존 연결키는 폐기됩니다. 계속하시겠습니까?'))return;button.disabled=true;const cfg=await api(`/security/checks/agents/${button.dataset.enroll}/enroll`,'POST');$('ops-token-value').textContent=JSON.stringify(cfg,null,2);$('ops-token-dialog').showModal();await checks(true);}
