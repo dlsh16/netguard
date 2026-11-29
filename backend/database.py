@@ -47,6 +47,16 @@ async def init_db():
             await _init_db_locked(conn)
             from operations_schema import init_operations_schema
             await init_operations_schema(conn)
+            from retire_uploads import retire_manual_reports
+            await retire_manual_reports(conn)
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.69','Agent 자동 연결 및 서버 점검 개편','수동 업로드 보고서 삭제 포함',
+                    $1::jsonb,'system','2026-11-29'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.69')''',
+                json.dumps(['Agent 연결키 자동 생성·등록 및 기존 설정 보존 갱신·제거 도구',
+                            '서버 점검 메뉴 개편 및 수동 업로드 기록·파일 정리',
+                            '보안공지 영향 후보 서버명/IP 중복 제거 및 소프트웨어 메뉴 이동',
+                            '삭제된 Agent 재등록 차단 및 관리자 명시적 복원'],ensure_ascii=False))
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.68','보안공지 RSS 및 원격 점검','기존 데이터 보존형 기능 확장',
                     $1::jsonb,'system','2026-11-27'::timestamptz

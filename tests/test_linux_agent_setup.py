@@ -24,6 +24,15 @@ spec.loader.exec_module(setup)
 
 
 class LinuxSetupTests(unittest.TestCase):
+    def test_automatic_key_preserves_identity_and_existing_tokens(self):
+        cfg=dict(server_url='http://192.0.2.1',api_key='fixture',agent_id='b'*64,report_ip='192.0.2.20',hostname='server')
+        updated=json.loads(setup.updated_config(json.dumps(cfg).encode()))
+        self.assertTrue(updated['remote_checks']['enabled'])
+        self.assertRegex(updated['remote_checks']['token'],'^[a-f0-9]{64}$')
+        self.assertEqual(updated['agent_id'],cfg['agent_id'])
+        raw=json.dumps(updated,indent=4).encode()
+        self.assertEqual(setup.updated_config(raw),raw)
+        self.assertNotEqual(json.loads(setup.updated_config(json.dumps(cfg).encode()))['remote_checks']['token'],updated['remote_checks']['token'])
     def test_display_name_default_custom_and_json_roundtrip(self):
         env = dict(NG_URL='10.60.8.186:8000', NG_KEY='fixture', NG_INTERVAL='60', NG_TYPE='server', NG_LOCATION='')
         with patch.object(setup.socket, 'gethostname', return_value='linux-os-host'):
@@ -113,7 +122,7 @@ class LinuxInstallerIntegrationTests(unittest.TestCase):
         self.source = Path(self.temp.name) / 'package with spaces'
         (self.source / 'scripts').mkdir(parents=True)
         (self.source / 'agent').mkdir()
-        for name in ('install_agent_linux.sh', 'linux_agent_setup.py'):
+        for name in ('install_agent_linux.sh', 'linux_agent_setup.py','uninstall_agent_linux.sh'):
             shutil.copy2(ROOT / 'scripts' / name, self.source / 'scripts' / name)
         for name in ('netguard_agent.py', 'software_inventory.py', 'remote_checks.py', 'restart_agent.sh'):
             shutil.copy2(ROOT / 'agent' / name, self.source / 'agent' / name)
@@ -207,6 +216,20 @@ elif args[0] == 'is-enabled': print('disabled' if os.getenv('NG_TEST_DISABLED') 
         self.assertTrue(any(path.read_bytes() == content for path in backups))
         self.assertIn('disabled', result.stdout)
 
+    def test_uninstall_removes_program_and_unit_but_preserves_settings(self):
+        self.install()
+        before=(self.target/'agent_config.json').read_bytes()
+        result=subprocess.run(['bash',str(self.source/'scripts/uninstall_agent_linux.sh'),'--yes'],env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertFalse(self.unit.exists())
+        self.assertFalse((self.target/'netguard_agent.py').exists())
+        self.assertEqual((self.target/'agent_config.json').read_bytes(),before)
+        reinstalled=self.run_installer(input='')
+        self.assertEqual(reinstalled.returncode,0,reinstalled.stdout+reinstalled.stderr)
+        self.assertEqual((self.target/'agent_config.json').read_bytes(),before)
+        self.assertTrue(self.unit.exists())
+        self.assertTrue((self.target/'netguard_agent.py').exists())
+
     def test_reinstall_refused_without_resetting_configuration(self):
         self.install()
         before = (self.target / 'agent_config.json').read_bytes()
@@ -288,9 +311,12 @@ elif args[0] == 'is-enabled': print('disabled' if os.getenv('NG_TEST_DISABLED') 
             inventory = next(body for path, body in reports if path.endswith('/software'))
             self.assertIn('rpm', inventory['complete_sources'])
             self.assertTrue(inventory['items'])
-            self.assertTrue(all(body['ip_address'] == '127.0.0.1' for path, body in reports))
-            self.assertTrue(all(body['hostname'] == custom_name for path, body in reports))
-            self.assertTrue(all(body['agent_id'] == 'a' * 64 for path, body in reports))
+            identity_reports=[body for path,body in reports if path in expected]
+            self.assertTrue(all(body['ip_address'] == '127.0.0.1' for body in identity_reports))
+            self.assertTrue(all(body['hostname'] == custom_name for body in identity_reports))
+            self.assertTrue(all(body['agent_id'] == 'a' * 64 for body in identity_reports))
+            register=next(body for path,body in reports if path.endswith('/register'))
+            self.assertEqual(register['remote_check_token'],config['remote_checks']['token'])
             # A second copy as root must not race the ngagent service account.
             duplicate = subprocess.run([sys.executable, '-B', '-u', str(self.target / 'netguard_agent.py')],
                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)

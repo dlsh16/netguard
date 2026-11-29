@@ -18,6 +18,7 @@ $DefaultConfig = @{
     location    = ""
     report_ip   = ""
     agent_id    = ""
+    remote_checks = @{ enabled=$false; token='' }
     software_inventory = @{ enabled = $true; interval_hours = 6; tomcat_homes = @(); extra_software = @() }
     security_checks = @{
         enabled = $false
@@ -314,7 +315,7 @@ function Update-SoftwareInventoryWorker {
         & $path -Send -ReportIP $ip -AgentId $id
     } -ArgumentList $helper, $Config._report_ip, $Config._agent_id
     $script:SoftwareInventoryStarted = Get-Date
-    Write-Log 'INFO' 'Software inventory started in background (agent 1.2.68)'
+    Write-Log 'INFO' 'Software inventory started in background (agent 1.2.69)'
 }
 
 function Start-AgentMain {
@@ -339,6 +340,7 @@ try {
         hostname    = $cfg.hostname
         ip_address  = $localIp
         agent_id    = $identity
+        remote_check_token = $(if ($cfg.remote_checks.token) { $cfg.remote_checks.token } else { $null })
         device_type = $cfg.device_type
         location    = $cfg.location
         os          = (Get-WmiObject Win32_OperatingSystem).Caption
@@ -361,6 +363,7 @@ while ($true) {
             hostname    = $cfg.hostname
             ip_address  = $localIp
             agent_id    = $identity
+            remote_check_token = $(if ($cfg.remote_checks.token) { $cfg.remote_checks.token } else { $null })
             cpu_pct     = $metrics.cpu_pct
             mem_pct     = $metrics.mem_pct
             disk_max_pct = $metrics.disk_max_pct

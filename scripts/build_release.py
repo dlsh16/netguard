@@ -28,7 +28,7 @@ def included(name, kind):
     if kind == 'windows':
         return name.startswith('agent/') and not name.endswith('.sh')
     return (name.startswith('agent/') and name.endswith(('.py', '.sh'))) or name in (
-        'scripts/install_agent_linux.sh', 'scripts/linux_agent_setup.py',
+        'scripts/install_agent_linux.sh', 'scripts/uninstall_agent_linux.sh','scripts/linux_agent_setup.py',
         'scripts/enable_remote_checks_linux.sh', 'scripts/netguard-run-check')
 
 

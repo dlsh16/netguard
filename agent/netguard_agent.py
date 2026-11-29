@@ -626,7 +626,7 @@ class SoftwareInventoryWorker:
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(SCRIPT_DIR),
                                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) if IS_WINDOWS else 0)
         self.started = now
-        self.logger.info('Software inventory started in background (agent 1.2.68)')
+        self.logger.info('Software inventory started in background (agent 1.2.69)')
 
 
 def run_agent(cfg, logger):
@@ -650,6 +650,7 @@ def run_agent(cfg, logger):
             "hostname":    cfg["hostname"],
             "ip_address":  ip,
             "agent_id":    identity,
+            "remote_check_token": (cfg.get('remote_checks') or {}).get('token') or None,
             "device_type": cfg["device_type"],
             "location":    cfg["location"],
             "os":          platform.platform(),
@@ -674,6 +675,7 @@ def run_agent(cfg, logger):
                 "hostname":   cfg["hostname"],
                 "ip_address": ip,
                 "agent_id": identity,
+                "remote_check_token": (cfg.get('remote_checks') or {}).get('token') or None,
                 **metrics,
             }
             post_json(f"{base}/api/agent/metrics", payload, key)

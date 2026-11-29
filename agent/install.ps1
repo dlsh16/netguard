@@ -1,8 +1,8 @@
 # NetGuard Agent - Windows Install Script
-# Version: 1.2.64 (2026-11-08) - runtime and package preflight
+# Version: 1.2.69 (2026-11-29) - runtime and package preflight
 # Run: install.bat
 
-param([switch]$CheckOnly)
+param([switch]$CheckOnly,[switch]$Update)
 
 $ErrorActionPreference = "Stop"
 
@@ -10,6 +10,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 & (Join-Path $ScriptDir 'check_agent_environment.ps1')
 if ($CheckOnly) { return }
 . (Join-Path $ScriptDir 'windows_agent_common.ps1')
+. (Join-Path $ScriptDir 'agent_lifecycle.ps1')
 $InstallDir = "C:\NetGuard-Agent"
 $ServiceName = "NetGuardAgent"
 $TaskName = "NetGuardAgent"
@@ -62,29 +63,7 @@ function Find-Nssm {
     return $null
 }
 
-function Stop-And-Remove-Existing {
-    param([string]$NssmPath)
 
-    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-    if ($svc) {
-        Write-Step "Removing existing service: $ServiceName" "Yellow"
-        Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 2
-        if ($NssmPath) {
-            & $NssmPath remove $ServiceName confirm 2>&1 | Out-Null
-        } else {
-            sc.exe delete $ServiceName | Out-Null
-        }
-        Start-Sleep -Seconds 2
-    }
-
-    $task = Get-AgentTask -TaskName $TaskName
-    if ($task) {
-        Write-Step "Removing existing scheduled task: $TaskName" "Yellow"
-        Stop-AgentTask -TaskName $TaskName
-        Remove-AgentTask -TaskName $TaskName
-    }
-}
 
 function New-AgentTaskAction {
     param([string]$AgentMode, [string]$PythonCmd)
@@ -157,27 +136,33 @@ function Start-AgentTask {
     }
 }
 
+function Invoke-AgentNssm {
+    param([string]$Executable,[string[]]$Parameters)
+    & $Executable @Parameters | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "NSSM configuration failed. exit=$LASTEXITCODE" }
+}
+
 function Register-Agent {
     param([string]$AgentMode, [string]$PythonCmd, [string]$NssmPath)
 
     if ($NssmPath) {
         if ($AgentMode -eq "powershell") {
             $agent = Join-Path $InstallDir "netguard_agent.ps1"
-            & $NssmPath install $ServiceName "powershell.exe"
-            & $NssmPath set $ServiceName AppParameters "-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agent`""
+            Invoke-AgentNssm $NssmPath @('install',$ServiceName,'powershell.exe')
+            Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppParameters',"-WindowStyle Hidden -NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agent`"")
         } else {
             $agent = Join-Path $InstallDir "netguard_agent.py"
-            & $NssmPath install $ServiceName $PythonCmd
-            & $NssmPath set $ServiceName AppParameters "`"$agent`""
+            Invoke-AgentNssm $NssmPath @('install',$ServiceName,$PythonCmd)
+            Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppParameters',"`"$agent`"")
         }
-        & $NssmPath set $ServiceName AppDirectory $InstallDir
-        & $NssmPath set $ServiceName AppStdout (Join-Path $InstallDir "agent_stdout.log")
-        & $NssmPath set $ServiceName AppStderr (Join-Path $InstallDir "agent_stderr.log")
-        & $NssmPath set $ServiceName AppRotateFiles 1
-        & $NssmPath set $ServiceName AppRestartDelay 10000
-        & $NssmPath set $ServiceName Start SERVICE_AUTO_START
-        & $NssmPath set $ServiceName DisplayName "NetGuard Monitoring Agent"
-        & $NssmPath set $ServiceName Description "NetGuard agent - sends system metrics"
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppDirectory',$InstallDir)
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppStdout',(Join-Path $InstallDir 'agent_stdout.log'))
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppStderr',(Join-Path $InstallDir 'agent_stderr.log'))
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppRotateFiles','1')
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'AppRestartDelay','10000')
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'Start','SERVICE_AUTO_START')
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'DisplayName','NetGuard Monitoring Agent')
+        Invoke-AgentNssm $NssmPath @('set',$ServiceName,'Description','NetGuard agent - sends system metrics')
         Write-Step "NSSM service registered" "Green"
         return
     }
@@ -186,20 +171,43 @@ function Register-Agent {
 }
 
 if (-not (Test-IsAdmin)) {
-    Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
-    exit
+    $arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+    if ($Update) { $arguments += " -Update" }
+    $child=Start-Process powershell.exe -Verb RunAs -ArgumentList $arguments -Wait -PassThru
+    exit $child.ExitCode
 }
 
 Write-Host ""
-Write-Step "NetGuard Agent Windows Install 1.2.64"
+Write-Step "NetGuard Agent Windows Install 1.2.69"
 Write-Host ""
 
-$ServerUrl = Normalize-ServerUrl (Read-WithDefault "Server URL" "http://10.60.8.186:8000")
-$ApiKey = Read-WithDefault "API Key" "netguard-agent-key-2026"
-$Interval = Read-WithDefault "Interval seconds" "60"
-$Hostname = Read-WithDefault "Device display name" $env:COMPUTERNAME
-$DeviceType = Read-WithDefault "Device type" "server"
-$Location = Read-WithDefault "Location optional" ""
+Assert-AgentInstallPath $InstallDir
+if ([IO.Path]::GetFullPath($ScriptDir).TrimEnd('\') -ieq $InstallDir) { throw 'Extract the update package outside C:\NetGuard-Agent before running it.' }
+$existingConfigPath = Join-Path $InstallDir 'agent_config.json'
+$updating = Test-Path -LiteralPath $existingConfigPath
+if ($Update -and -not $updating) { throw 'No installed Agent configuration found.' }
+$config = @{}
+if ($updating) {
+    $previousConfig = Get-Content -LiteralPath $existingConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($property in $previousConfig.PSObject.Properties) { $config[$property.Name]=$property.Value }
+    Write-Step 'Existing Agent detected: settings and identity will be preserved.'
+} else {
+    $config = @{
+        server_url = Normalize-ServerUrl (Read-WithDefault 'Server URL' 'http://10.60.8.186:8000')
+        api_key = Read-WithDefault 'API Key' 'netguard-agent-key-2026'
+        interval = [int](Read-WithDefault 'Interval seconds' '60')
+        hostname = Read-WithDefault 'Device display name' $env:COMPUTERNAME
+        device_type = 'server'
+        location = Read-WithDefault 'Location optional' ''
+        log_file = Join-Path $InstallDir 'agent.log'
+        software_inventory = @{ enabled=$true; interval_hours=6; tomcat_homes=@(); extra_software=@() }
+    }
+}
+if (-not $config.server_url -or -not $config.api_key -or [int]$config.interval -lt 1) { throw 'Invalid existing configuration; no Agent files changed.' }
+$config.remote_checks = New-AgentRemoteSettings $config.remote_checks
+if ($config.security_checks) { $config.security_checks.enabled=$false }
+$ServerUrl=$config.server_url
+$Hostname=$config.hostname
 
 $psSource = Join-Path $ScriptDir "netguard_agent.ps1"
 $pySource = Join-Path $ScriptDir "netguard_agent.py"
@@ -225,45 +233,35 @@ if ($NssmPath) {
 }
 Write-Step "Agent mode: $AgentMode"
 
-foreach ($required in @($AgentScript, 'software_inventory.ps1', 'software_inventory.py', 'remote_checks.ps1', 'remote_checks.py', 'check_scripts/CVE_Check.ps1', 'check_scripts/Maintenance_Windows.ps1')) {
+foreach ($required in @(Get-AgentManagedFiles)) {
     if (-not (Test-Path -LiteralPath (Join-Path $ScriptDir $required) -PathType Leaf)) {
         throw "Required agent file missing: $required. Extract the complete agent package first."
     }
-}
-New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $ScriptDir $AgentScript) -Destination $InstallDir -Force
-foreach ($helper in @("windows_agent_common.ps1", "remote_checks.ps1", "remote_checks.py", "software_inventory.ps1", "software_inventory.py", "restart_agent.ps1", "restart_agent.bat", "start_agent_background.ps1", "start_agent_background.bat")) {
-    $src = Join-Path $ScriptDir $helper
-    if (Test-Path $src) {
-        Copy-Item -LiteralPath $src -Destination $InstallDir -Force
+    if ($required.EndsWith('.ps1')) {
+        $tokens=$null; $errors=$null
+        [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $ScriptDir $required),[ref]$tokens,[ref]$errors) | Out-Null
+        if ($errors.Count) { throw "Package syntax invalid: $required. No Agent files changed." }
     }
 }
-Write-Step "Agent files copied to $InstallDir" "Green"
-New-Item -ItemType Directory -Path (Join-Path $InstallDir 'check_scripts') -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $ScriptDir 'check_scripts/CVE_Check.ps1'),(Join-Path $ScriptDir 'check_scripts/Maintenance_Windows.ps1') -Destination (Join-Path $InstallDir 'check_scripts') -Force
-
-$config = @{
-    server_url = $ServerUrl
-    api_key = $ApiKey
-    interval = [int]$Interval
-    hostname = $Hostname
-    device_type = $DeviceType
-    location = $Location
-    log_file = (Join-Path $InstallDir "agent.log")
-    software_inventory = @{ enabled = $true; interval_hours = 6; tomcat_homes = @(); extra_software = @() }
-    remote_checks = @{ enabled = $false; token = '' }
+if ($updating) {
+    $backup=Backup-AgentInstallation $InstallDir
+    Write-Step "Protected backup: $backup"
 }
-$existingConfigPath = Join-Path $InstallDir 'agent_config.json'
-if (Test-Path -LiteralPath $existingConfigPath) {
-    $previousConfig = Get-Content -LiteralPath $existingConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($previousConfig.remote_checks) { $config.remote_checks = $previousConfig.remote_checks }
-}
-$config | ConvertTo-Json -Depth 8 | Out-File -FilePath $existingConfigPath -Encoding UTF8
+Stop-AgentInstallation $InstallDir
+Remove-AgentManagedFiles $InstallDir
+New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 & icacls.exe $InstallDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /T /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Failed to restrict Agent directory to SYSTEM and Administrators.' }
-Write-Step "agent_config.json created" "Green"
-
-Stop-And-Remove-Existing -NssmPath $NssmPath
+foreach ($name in Get-AgentManagedFiles) {
+    $source=Join-Path $ScriptDir $name
+    if (Test-Path -LiteralPath $source -PathType Leaf) {
+        $destination=Join-Path $InstallDir $name
+        New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
+        Copy-Item -LiteralPath $source -Destination $destination -Force
+    }
+}
+[IO.File]::WriteAllText($existingConfigPath,($config | ConvertTo-Json -Depth 20),[Text.UTF8Encoding]::new($false))
+Write-Step 'Agent files replaced. Per-device check key will enroll automatically; key value is not logged.' 'Green'
 Register-Agent -AgentMode $AgentMode -PythonCmd $PythonCmd -NssmPath $NssmPath
 
 try {
@@ -283,16 +281,25 @@ try {
         }
     }
 } catch {
-    Write-Step "Start failed: $_" "Yellow"
+    throw "Agent startup failed. Restore the protected backup if needed. $_"
 }
 
 $bgStart = Join-Path $InstallDir "start_agent_background.ps1"
 if (Test-Path $bgStart) {
     try {
         & $bgStart
+        if ($LASTEXITCODE -ne 0) { throw "Background launcher exit=$LASTEXITCODE" }
     } catch {
-        Write-Step "Background startup check failed: $_" "Yellow"
+        throw "Agent background startup failed. $_"
     }
+}
+
+$runningService=Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if ($runningService) {
+    if ($runningService.Status -ne 'Running') { throw 'Agent service did not remain running.' }
+} else {
+    $runningTask=Get-AgentTask $TaskName
+    if (-not $runningTask -or $runningTask.State -ne 'Running') { throw 'Agent task did not remain running.' }
 }
 
 Write-Host ""

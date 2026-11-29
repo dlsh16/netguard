@@ -14,6 +14,10 @@ async def init_agent_identity_schema(conn):
         ALTER TABLE devices ADD COLUMN IF NOT EXISTS agent_id VARCHAR(64);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_agent_identity
             ON devices(agent_id) WHERE agent_id IS NOT NULL;
+        CREATE TABLE IF NOT EXISTS agent_check_access (
+            device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+            token_hash TEXT UNIQUE NOT NULL,last_seen TIMESTAMPTZ,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
     ''')
 
 

@@ -2,6 +2,7 @@
 NetGuard Agent API — SNMP 불가 환경에서 에이전트가 직접 메트릭을 전송하는 엔드포인트
 """
 import base64
+import hashlib
 import logging
 import ipaddress
 from datetime import datetime, timezone
@@ -33,6 +34,7 @@ DEFAULT_THRESHOLDS = {
 # ── 요청 모델 ──────────────────────────────────────────────────────────────────
 class AgentAddress(AgentIdentity):
     ip_address: str
+    remote_check_token: Optional[str] = Field(default=None,pattern=r'^[0-9a-f]{64}$',repr=False)
 
     @field_validator('ip_address')
     @classmethod
@@ -126,7 +128,15 @@ async def _upsert_device(conn, req: RegisterRequest) -> int:
     # Serialize first registration/adoption and IP changes across API workers.
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_agent_registration'))")
-        return await _upsert_device_locked(conn, req)
+        device_id=await _upsert_device_locked(conn, req)
+        if req.remote_check_token and req.agent_id:
+            token_hash=hashlib.sha256(req.remote_check_token.encode()).hexdigest()
+            owner=await conn.fetchval('SELECT device_id FROM agent_check_access WHERE token_hash=$1',token_hash)
+            if owner is not None and owner != device_id:
+                raise HTTPException(409, 'Remote check key belongs to another device. Review cloned Agent configuration.')
+            await conn.execute("""INSERT INTO agent_check_access(device_id,token_hash) VALUES($1,$2)
+                ON CONFLICT(device_id) DO NOTHING""",device_id,token_hash)
+        return device_id
 
 
 async def _upsert_device_locked(conn, req: RegisterRequest) -> int:
@@ -134,12 +144,14 @@ async def _upsert_device_locked(conn, req: RegisterRequest) -> int:
     device_type = _limit_text(req.device_type, 20) or "server"
     os_version = _limit_text(req.os, 200)
     location = _limit_text(req.location, 200)
-    by_ip = await conn.fetch("SELECT id, type, agent_id FROM devices WHERE ip_address=$1::inet", req.ip_address)
+    by_ip = await conn.fetch("SELECT id, type, agent_id, enabled FROM devices WHERE ip_address=$1::inet", req.ip_address)
     if len(by_ip) > 1:
         raise HTTPException(409, 'Multiple devices already use this IP. Review existing devices before registering.')
     row = None
     if req.agent_id:
-        row = await conn.fetchrow("SELECT id, type, agent_id FROM devices WHERE agent_id=$1", req.agent_id)
+        row = await conn.fetchrow("SELECT id, type, agent_id, enabled FROM devices WHERE agent_id=$1", req.agent_id)
+        if row and not row['enabled']:
+            raise HTTPException(410, 'Agent device was deleted by an administrator. Automatic registration is blocked.')
         if row and by_ip and by_ip[0]['id'] != row['id']:
             raise HTTPException(409, 'Agent IP belongs to another device. Existing histories were not merged.')
     if row is None and by_ip:
@@ -147,12 +159,14 @@ async def _upsert_device_locked(conn, req: RegisterRequest) -> int:
         if req.agent_id and row['agent_id'] not in (None, req.agent_id):
             raise HTTPException(409, 'IP is bound to another agent identity. Check cloned machines or duplicate agents.')
     if row is None:
-        by_name = await conn.fetchrow("SELECT id, type, agent_id FROM devices WHERE name=$1", hostname)
+        by_name = await conn.fetchrow("SELECT id, type, agent_id, enabled FROM devices WHERE name=$1", hostname)
         if by_name:
             if req.agent_id or by_name['agent_id']:
                 raise HTTPException(409, 'Same name exists at another IP. Verify identity before adopting an existing device; no automatic merge.')
             row = by_name  # Compatibility for unupgraded agents only.
     if row:
+        if not row['enabled']:
+            raise HTTPException(410, 'Agent device was deleted by an administrator. Restore it explicitly in device management.')
         if row['type'] != 'server' or device_type != 'server':
             raise HTTPException(409, 'Agent registration cannot replace a non-server device.')
         hostname = await _unique_device_name(conn, hostname, row['id'], req.ip_address)
@@ -238,9 +252,10 @@ async def receive_metrics(req: MetricsRequest, x_agent_key: Optional[str] = Head
     pool = await get_db_pool()
     now  = datetime.now(timezone.utc)
 
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_agent_registration'))")
         device_id = await _upsert_device(conn, RegisterRequest(
-            hostname=req.hostname, ip_address=req.ip_address, agent_id=req.agent_id))
+            hostname=req.hostname, ip_address=req.ip_address, agent_id=req.agent_id,remote_check_token=req.remote_check_token))
         hostname = await conn.fetchval('SELECT name FROM devices WHERE id=$1', device_id)
 
         # 메트릭 저장 — 기존 SNMP 저장 방식과 동일한 테이블/컬럼명
@@ -269,27 +284,28 @@ async def receive_metrics(req: MetricsRequest, x_agent_key: Optional[str] = Head
                 getattr(req, metric), thresholds, now,
             )
 
-    for old_ip, result in list(AGENT_LIVE_RESULTS.items()):
-        if result.get('device_id') == device_id and old_ip != req.ip_address:
-            del AGENT_LIVE_RESULTS[old_ip]
-    AGENT_LIVE_RESULTS[req.ip_address] = {
-        "device_id": device_id,
-        "device": hostname,
-        "ip": req.ip_address,
-        "type": "server",
-        "status": "online",
-        "timestamp": now.isoformat(),
-        "metrics": {
-            "cpu_pct": round(req.cpu_pct, 1),
-            "mem_pct": round(req.mem_pct, 1),
-            "disk_max_pct": round(req.disk_max_pct, 1),
-            "net_in_bps": round(req.net_in_bps, 1),
-            "net_out_bps": round(req.net_out_bps, 1),
-            "disks": req.disks,
-            "processes": req.processes,
-            "interfaces": [],
-        },
-    }
+        # Publish while the registration lock still excludes administrator deletion.
+        for old_ip, result in list(AGENT_LIVE_RESULTS.items()):
+            if result.get('device_id') == device_id and old_ip != req.ip_address:
+                del AGENT_LIVE_RESULTS[old_ip]
+        AGENT_LIVE_RESULTS[req.ip_address] = {
+            "device_id": device_id,
+            "device": hostname,
+            "ip": req.ip_address,
+            "type": "server",
+            "status": "online",
+            "timestamp": now.isoformat(),
+            "metrics": {
+                "cpu_pct": round(req.cpu_pct, 1),
+                "mem_pct": round(req.mem_pct, 1),
+                "disk_max_pct": round(req.disk_max_pct, 1),
+                "net_in_bps": round(req.net_in_bps, 1),
+                "net_out_bps": round(req.net_out_bps, 1),
+                "disks": req.disks,
+                "processes": req.processes,
+                "interfaces": [],
+            },
+        }
 
     logger.info(
         f"[AGENT] {req.hostname} ({req.ip_address}) "
@@ -314,29 +330,8 @@ async def receive_software(req: SoftwareReport, x_agent_key: Optional[str] = Hea
 @router.post("/security-report", summary="에이전트 점검/취약점 결과 업로드")
 async def receive_security_report(req: SecurityReportRequest, x_agent_key: Optional[str] = Header(None)):
     _verify(x_agent_key)
-    try:
-        data = base64.b64decode(req.content_base64)
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid base64 report content")
+    raise HTTPException(410, 'Legacy file uploads are retired. Use server check jobs with a per-device token.')
 
-    from security.check_reports import save_report
-
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        result = await save_report(conn, req.filename, data, {
-            "run_type": req.run_type,
-            "hostname": req.hostname,
-            "ip_address": req.ip_address,
-            "os_type": req.os_type,
-        })
-    logger.info(
-        "[AGENT] Check report imported: host=%s ip=%s file=%s rows=%s",
-        req.hostname,
-        req.ip_address,
-        req.filename,
-        result.get("imported_results"),
-    )
-    return {"status": "ok", **result}
 
 
 # ── /api/agent/devices ─────────────────────────────────────────────────────────
@@ -349,7 +344,7 @@ async def list_agent_devices(x_agent_key: Optional[str] = Header(None)):
             """SELECT id, name, type, ip_address::text, os_version, location,
                       updated_at
                FROM devices
-               WHERE snmp_version = 'agent'
+               WHERE snmp_version = 'agent' AND enabled
                ORDER BY name"""
         )
     return [dict(r) for r in rows]

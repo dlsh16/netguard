@@ -50,7 +50,22 @@ async def search_advisories(q: str = Query('',max_length=200), page: int = Query
                 reason = match_reason(item,software,advisory_families,software_families[software['software_name']])
                 if reason:
                     matches.append(dict(software,reason=reason))
-            item.update(matches=matches[:200],match_count=len(matches),candidate_only=True)
+            grouped = {}
+            for software in matches:
+                key=(software['server_name'].strip().casefold(),software['ip_address'])
+                row=grouped.setdefault(key,dict(software,software=[]))
+                entry=dict(name=software['software_name'],version=software['software_version'],reason=software['reason'])
+                if entry not in row['software']:
+                    row['software'].append(entry)
+                if software['inventory_at'] and (not row['inventory_at'] or software['inventory_at']>row['inventory_at']):
+                    row['inventory_at']=software['inventory_at']
+            unique=[grouped[key] for key in sorted(grouped)]
+            for row in unique:
+                row['software'].sort(key=lambda s:(s['name'].casefold(),s['version'] or '',s['reason']))
+                row['software_name']='\n'.join(s['name'] for s in row['software'])
+                row['software_version']='\n'.join(s['version'] or '미확인' for s in row['software'])
+                row['reason']=' · '.join(dict.fromkeys(s['reason'] for s in row['software']))
+            item.update(matches=unique[:200],match_count=len(unique),candidate_only=True)
             result.append(item)
         return result
     items = await asyncio.to_thread(match)

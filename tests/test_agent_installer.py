@@ -86,6 +86,20 @@ class AgentInstallerTests(unittest.TestCase):
         """)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
+    def test_lifecycle_keys_are_unique_preserved_and_do_not_target_other_processes(self):
+        result=self.powershell("""
+        . (Join-Path (Split-Path '"""+str(ROOT/'agent/windows_agent_common.ps1').replace("'","''")+"""') 'agent_lifecycle.ps1')
+        $first=New-AgentRemoteSettings $null; $second=New-AgentRemoteSettings $null
+        if ($first.token -notmatch '^[a-f0-9]{64}$' -or $first.token -eq $second.token -or -not $first.enabled) { throw 'Invalid generated keys' }
+        if ((New-AgentRemoteSettings $first).token -ne $first.token) { throw 'Existing key changed' }
+        if (-not (Test-AgentOwnedCommand 'powershell.exe -File "C:\\NetGuard-Agent\\netguard_agent.ps1"' 'C:\\NetGuard-Agent')) { throw 'Owned process missing' }
+        if (Test-AgentOwnedCommand 'python C:\\Other\\netguard_agent.py' 'C:\\NetGuard-Agent') { throw 'Unrelated path matched' }
+        if (Test-AgentOwnedCommand 'python C:\\NetGuard-Agent\\netguard_agent.py.bak' 'C:\\NetGuard-Agent') { throw 'Suffix matched' }
+        $bad=$false;try{New-AgentRemoteSettings @{token='bad'}}catch{$bad=$true};if(-not $bad){throw 'Invalid key accepted'}
+        Write-Output 'PASS'
+        """)
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+
     def test_wmi_ipv4_fallback_and_invalid_address_rejection(self):
         result = self.powershell("""
         function Get-Command { param($Name, $ErrorAction) return $null }
@@ -100,6 +114,29 @@ class AgentInstallerTests(unittest.TestCase):
         Write-Output 'PASS'
         """)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    def test_lifecycle_stops_only_owned_process_and_rejects_active_check(self):
+        result=self.powershell("""
+        . '"""+str(ROOT/'agent/agent_lifecycle.ps1').replace("'","''")+"""'
+        function Assert-AgentInstallPath { param($Path) }
+        function Get-Service { return $null }
+        function Get-AgentTask { return $null }
+        function Stop-Process { param($Id,[switch]$Force,$ErrorAction) $script:stopped += $Id }
+        $script:stopped=@()
+        function Get-CimInstance {
+            [pscustomobject]@{ProcessId=123456;CommandLine='python.exe C:\\NetGuard-Agent\\netguard_agent.py'}
+            [pscustomobject]@{ProcessId=123457;CommandLine='python.exe C:\\Other\\netguard_agent.py'}
+        }
+        Stop-AgentInstallation 'C:\\NetGuard-Agent'
+        if ($script:stopped.Count -ne 1 -or $script:stopped[0] -ne 123456) { throw 'Wrong process stopped' }
+        function Get-CimInstance {
+            [pscustomobject]@{ProcessId=123458;CommandLine='powershell.exe -File "C:\\NetGuard-Agent\\check_scripts\\CVE_Check.ps1"'}
+        }
+        $failed=$false;try{Stop-AgentInstallation 'C:\\NetGuard-Agent'}catch{$failed=$true}
+        if (-not $failed -or $script:stopped.Count -ne 1) { throw 'Active check was not protected' }
+        Write-Output 'PASS'
+        """)
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
 
     def test_modern_ipv4_path_matches_inventory_and_metrics(self):
         result = self.powershell("""

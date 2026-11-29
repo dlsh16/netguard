@@ -20,7 +20,7 @@ sys.path.insert(0,str(ROOT/'backend'))
 import asyncpg
 import httpx
 from fastapi import FastAPI, Request
-from api import check_job_routes, advisory_routes, asset_routes, routes
+from api import check_job_routes, advisory_routes, asset_routes, routes, agent_routes
 from operations_schema import init_operations_schema
 from security import check_reports
 from security.advisories import parse_rss, match_reason, save_advisories
@@ -113,9 +113,11 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
                     ('스위치','switch','192.0.2.3','v2c','Comware');''')
             from software_inventory import init_inventory_schema
             await init_inventory_schema(c)
+            from agent_identity import init_agent_identity_schema
+            await init_agent_identity_schema(c)
             await init_operations_schema(c)
             await init_operations_schema(c)
-        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes)]
+        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes,agent_routes)]
         for p in self.patches:p.start()
         self.temp=tempfile.TemporaryDirectory()
         p=patch.object(check_reports,'REPORT_STORAGE_DIR',Path(self.temp.name));p.start();self.patches.append(p)
@@ -125,6 +127,9 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             request.state.user={'role':request.headers.get('X-Test-Role','admin'),'sub':'test-admin'}
             return await call_next(request)
         app.include_router(check_job_routes.router);app.include_router(advisory_routes.router);app.include_router(asset_routes.router)
+        app.include_router(agent_routes.router)
+        app.add_api_route('/api/security/checks/reports',routes.upload_check_report,methods=['POST'])
+        app.add_api_route('/api/security/checks/reports/json',routes.upload_check_report_json,methods=['POST'])
         self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test')
 
     async def asyncTearDown(self):
@@ -146,6 +151,27 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/api/assets/export.xlsx',headers={'X-Test-Role':'operator'})).status_code,403)
         self.assertEqual((await self.client.post('/api/agent/check-jobs/poll')).status_code,403)
         self.assertEqual((await self.client.post('/api/security/checks/agents/3/enroll')).status_code,400)
+
+    async def test_automatic_key_can_poll_and_claim_without_manual_enrollment(self):
+        payload=dict(hostname='서버 A',ip_address='192.0.2.1',agent_id='a'*64,remote_check_token='b'*64)
+        r=await self.client.post('/api/agent/register',json=payload,headers={'X-Agent-Key':agent_routes.AGENT_API_KEY})
+        self.assertEqual(r.status_code,200,r.text)
+        token={'X-Check-Token':payload['remote_check_token']}
+        self.assertIsNone((await self.client.post('/api/agent/check-jobs/poll',headers=token)).json()['job'])
+        job=await self.client.post('/api/security/checks/agents/1/jobs',json={'run_type':'security'})
+        self.assertEqual(job.status_code,200,job.text)
+        claim=(await self.client.post('/api/agent/check-jobs/poll',headers=token)).json()['job']
+        self.assertEqual(claim['id'],job.json()['id'])
+
+    async def test_legacy_upload_routes_are_retired(self):
+        r=await self.client.post('/api/security/checks/reports',files={'report_file':('report.csv',CSV)})
+        self.assertEqual(r.status_code,410,r.text)
+        payload={'filename':'report.csv','content_base64':base64.b64encode(CSV).decode()}
+        self.assertEqual((await self.client.post('/api/security/checks/reports/json',json=payload)).status_code,410)
+        payload.update(hostname='server',ip_address='192.0.2.1')
+        r=await self.client.post('/api/agent/security-report',json=payload,headers={'X-Agent-Key':agent_routes.AGENT_API_KEY})
+        self.assertEqual(r.status_code,410,r.text)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM check_runs'),0)
 
     async def test_claim_once_store_result_idempotently_and_bind_existing_device(self):
         token=await self.enroll()
@@ -204,6 +230,36 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.json()['items'][0]['matches'][0]['server_name'],'서버 A')
         self.assertEqual((await self.client.post('/api/security/advisories/import',files={'file':('rss.xml',b'<html>error</html>')})).status_code,400)
         self.assertEqual((await self.client.get('/api/security/advisories')).json()['total'],1)
+
+    async def test_advisory_candidates_one_row_per_name_and_ip(self):
+        async with self.pool.acquire() as c:
+            await save_advisories(c,parse_rss(RSS))
+            for i,(name,version) in enumerate([('PHP','8.2.1'),('php-cli','8.2.1'),('PHP','8.3.0')]):
+                await c.execute('INSERT INTO software_inventory(device_id,fingerprint,name,version,source,first_seen,last_seen) VALUES(1,$1,$2,$3,\'rpm\',NOW(),NOW())',str(i)*64,name,version)
+        item=(await self.client.get('/api/security/advisories')).json()['items'][0]
+        self.assertEqual(item['match_count'],1)
+        self.assertEqual(len(item['matches']),1)
+        self.assertEqual(len(item['matches'][0]['software']),3)
+
+    async def test_retire_manual_uploads_deletes_files_but_preserves_remote_jobs(self):
+        from retire_uploads import retire_manual_reports
+        async with self.pool.acquire() as c:
+            manual=await check_reports.save_report(c,'manual.csv',CSV,{'device_id':1,'hostname':'server'})
+            remote=await check_reports.save_report(c,'remote.csv',CSV,{'device_id':1,'hostname':'server'})
+            await c.execute("INSERT INTO agent_check_jobs(device_id,run_type,status,requested_by,run_id) VALUES(1,'security','completed','fixture',$1)",remote['id'])
+            outside=Path(self.temp.name).parent/('netguard-outside-'+self.schema+'.csv')
+            outside.write_bytes(b'preserve')
+            try:
+                await c.execute('INSERT INTO report_files(run_id,storage_path) VALUES($1,$2)',manual['id'],str(outside))
+                with patch('retire_uploads.REPORT_STORAGE_DIR',Path(self.temp.name)):
+                    await retire_manual_reports(c)
+                    await retire_manual_reports(c)
+                self.assertEqual(await c.fetchval('SELECT count(*) FROM check_runs'),1)
+                self.assertEqual(await c.fetchval('SELECT id FROM check_runs'),remote['id'])
+                self.assertFalse((Path(self.temp.name)/manual['stored_name']).exists())
+                self.assertTrue((Path(self.temp.name)/remote['stored_name']).exists())
+                self.assertTrue(outside.exists())
+            finally:outside.unlink()
 
     async def test_link_state_persisted_one_down_and_one_up(self):
         def fixture(state):return [dict(device_id=3,device='스위치',type='switch',status='online',metrics={'interfaces':[dict(index=26,name='GigabitEthernet1/0/26',admin_status='up',status=state)]})]

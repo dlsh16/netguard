@@ -23,6 +23,7 @@ async def lifespan(app):
         async with fixture.pool.acquire() as conn:
             await save_advisories(conn,parse_rss(RSS))
             await conn.execute("INSERT INTO software_inventory(device_id,fingerprint,name,version,source,first_seen,last_seen) VALUES(1,$1,'PHP','8.2.1','rpm',NOW(),NOW())",'a'*64)
+            await conn.execute("INSERT INTO software_inventory(device_id,fingerprint,name,version,source,first_seen,last_seen) VALUES(1,$1,'php-cli','8.3.0','rpm',NOW(),NOW())",'b'*64)
             await conn.execute("INSERT INTO agent_check_access(device_id,token_hash,last_seen) VALUES(1,$1,NOW()),(2,$2,NOW())",'fixture-only-1','fixture-only-2')
             await conn.execute("INSERT INTO agent_check_jobs(device_id,run_type,requested_by,status,started_at,completed_at,detail) VALUES(2,'maintenance','preview','completed',NOW()-INTERVAL '10 minutes',NOW(),'샘플 실행 이력')")
             report=await save_report(conn,'sample.csv',CSV,{'device_id':2,'hostname':'서버 B','run_type':'maintenance'})
@@ -39,7 +40,7 @@ async def index(role='admin',view='security'):
     return html.replace('<h1>보안 업데이트 권고</h1>','<h1>보안 업데이트 권고 <small>샘플 · 로컬 미리보기</small></h1>')
 
 
-base.preview.router.routes=[r for r in base.preview.router.routes if r.path!='/']
+base.preview.router.routes=[r for r in base.preview.router.routes if r.path not in ('/','/api/devices')]
 base.preview.add_api_route('/',index,response_class=base.HTMLResponse)
 base.preview.router.lifespan_context=lifespan
 base.preview.include_router(check_job_routes.router)
@@ -48,6 +49,29 @@ base.preview.include_router(asset_routes.router)
 
 @base.preview.get('/api/security/checks/runs')
 async def runs(): return []
+
+@base.preview.get('/api/devices')
+async def devices():
+    async with fixture.pool.acquire() as conn:
+        return [dict(r) for r in await conn.fetch('SELECT id,name,type,host(ip_address) AS ip_address,os_version,snmp_version FROM devices WHERE enabled')]
+
+@base.preview.get('/api/devices/deleted-agents')
+async def deleted(request:base.Request):
+    from unittest.mock import AsyncMock,patch
+    with patch.object(base.database,'get_db_pool',AsyncMock(return_value=fixture.pool)):
+        return await routes.deleted_agents(request)
+
+@base.preview.delete('/api/devices/{device_id}')
+async def delete(device_id:int,request:base.Request):
+    from unittest.mock import AsyncMock,patch
+    with patch.object(base.database,'get_db_pool',AsyncMock(return_value=fixture.pool)):
+        return await routes.remove_device(device_id,request)
+
+@base.preview.post('/api/devices/{device_id}/restore-agent')
+async def restore(device_id:int,request:base.Request):
+    from unittest.mock import AsyncMock,patch
+    with patch.object(base.database,'get_db_pool',AsyncMock(return_value=fixture.pool)):
+        return await routes.restore_agent(device_id,request)
 
 @base.preview.get('/api/security/checks/runs/{run_id}/results')
 async def results(run_id:int):

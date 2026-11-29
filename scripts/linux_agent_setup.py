@@ -1,6 +1,10 @@
 """Offline validation/rendering for install_agent_linux.sh (Python 3.6+)."""
 import json
 import os
+import re
+import secrets
+import signal
+import time
 from pathlib import Path
 import socket
 import sys
@@ -51,7 +55,7 @@ def new_config(env):
         'hostname': hostname, 'device_type': env['NG_TYPE'],
         'location': env['NG_LOCATION'], 'log_file': '/opt/netguard-agent/agent.log',
         'software_inventory': {'enabled': True, 'interval_hours': 6, 'tomcat_homes': [], 'extra_software': []},
-        'remote_checks': {'enabled': False, 'token': ''},
+        'remote_checks': {'enabled': True, 'token': secrets.token_hex(32)},
     })
 
 
@@ -103,6 +107,43 @@ WantedBy=multi-user.target
 '''.format(python)
 
 
+def updated_config(raw):
+    config=validate_config(json.loads(raw.decode('utf-8-sig')))
+    remote=config.get('remote_checks') or {}
+    changed=False
+    if remote.get('token'):
+        if not re.fullmatch('[0-9a-f]{64}',remote['token']):
+            raise ValueError('Existing remote check token is invalid')
+    else:
+        config['remote_checks']={'enabled':True,'token':secrets.token_hex(32)}
+        changed=True
+    if (config.get('security_checks') or {}).get('enabled'):
+        config['security_checks']['enabled']=False
+        changed=True
+    return json.dumps(config,ensure_ascii=True,indent=2).encode('utf-8') if changed else raw
+
+
+def stop_owned_processes():
+    # Match the script argv, not an interpreter name or arbitrary command substring.
+    target='/opt/netguard-agent/netguard_agent.py'
+    owned=[]
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit() or int(entry.name)==os.getpid(): continue
+        try:
+            args=(entry/'cmdline').read_bytes().decode(errors='replace').split('\0')
+            interpreter=re.fullmatch(r'(?:python(?:\d+(?:\.\d+)*)?|platform-python|pypy\d*)',Path(args[0]).name)
+            if interpreter and any(arg==target for arg in args[1:]):
+                os.kill(int(entry.name),signal.SIGTERM)
+                owned.append((int(entry.name),(entry/'stat').read_text().split(')')[-1].split()[19]))
+        except (OSError,IndexError): pass
+    if owned: time.sleep(2)
+    for pid,start in owned:
+        try:
+            if (Path('/proc')/str(pid)/'stat').read_text().split(')')[-1].split()[19]==start:
+                os.kill(pid,signal.SIGKILL)
+        except (OSError,IndexError): pass
+
+
 def main():
     try:
         if sys.version_info < (3, 6):
@@ -114,6 +155,10 @@ def main():
             print(json.dumps(new_config(os.environ), ensure_ascii=True, indent=2))
         elif command == 'unit':
             print(unit(sys.argv[2]), end='')
+        elif command == 'update-config':
+            sys.stdout.buffer.write(updated_config(Path(sys.argv[2]).read_bytes()))
+        elif command == 'stop-owned':
+            stop_owned_processes()
         else:
             raise ValueError('Unknown setup operation')
     except (ValueError, OSError, SyntaxError, KeyError, IndexError) as error:

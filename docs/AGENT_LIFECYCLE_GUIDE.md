@@ -1,0 +1,138 @@
+# Agent 자동 연결·교체·삭제 및 서버 점검
+
+v1.2.69 / 2026-11-29
+
+## 적용 전 확인
+
+중앙 서버를 먼저 갱신한 후 각 Windows/Linux Agent를 갱신한다. 기존 DB, `config/config.yaml`, Agent 설정, 수집 로그를 새 설치 기본값으로 덮어쓰지 않는다. 이 릴리스는 신규 Python 패키지를 추가하지 않는다. ZIP은 소스 갱신용이며 OS·Python·PostgreSQL 설치 파일은 포함하지 않는다.
+
+**중요: 중앙 서버 첫 기동 시 기존 수동 업로드 보고서의 DB 데이터와 관리 경로 안의 원본 파일을 삭제한다.** 사용자가 요청한 영구 삭제이며, 파일만 이전 버전으로 되돌려도 복구되지 않는다. 적용 전 DB와 보고서 저장소를 함께 백업한다. Agent 원격 작업(`agent_check_jobs.run_id`)에 연결된 점검 결과는 보존한다. Agent의 구형 자동 업로드 결과처럼 원격 작업에 연결되지 않은 보고서도 삭제 대상이다.
+
+현재 운영 서버에 원격 적용한 것은 아니다. 아래 절차를 운영 환경에서 수행해야 반영된다.
+
+## 변경 사항
+
+| 항목 | v1.2.69 동작 |
+|---|---|
+| 연결키 | Agent 설치 시 32바이트 난수 키를 자동 생성, 최초 정상 등록/메트릭 전송 시 중앙에 해시 등록 |
+| Agent 업데이트 | 기존 실행·서비스/작업을 정리하고 관리 대상 프로그램을 교체, 설정·장비 식별자·기존 키 유지 |
+| Agent 삭제 | Windows/Linux 삭제 스크립트 추가. 기본은 설정·로그 보관 |
+| 서버 점검 | 기존 `점검 결과 저장` 이름 변경, 수동 업로드 화면/API 종료, 과거 업로드 자료 삭제 |
+| 영향 후보 | 서버명(공백 정리·대소문자 무시) + IP가 같은 항목은 한 줄, 관련 소프트웨어·버전은 함께 표시 |
+| 메뉴 | 보안 > 취약점 바로 아래에 소프트웨어 검색 배치 |
+| 장비 삭제 | Agent 재등록/메트릭 거부, 연결키 폐기. 관리자 명시적 복원 전까지 재생성하지 않음 |
+
+## 중앙 서버 갱신
+
+1. 진행 중인 원격 점검이 없는 유지보수 시간에 중앙 NetGuard를 중지한다.
+2. PostgreSQL 백업과 설정, 보고서 저장소(현재 `REPORT_STORAGE_DIR` 및 구형 `backend/data/security_reports`)를 백업한다. 백업 접근 권한을 관리자에게만 부여한다.
+3. 전체 소스 ZIP의 `backend`, `frontend`를 기존 설치 경로에 갱신한다. 관련 운영 스크립트·문서도 갱신하되 실제 `config.yaml`, `data`, `logs`, 가상환경은 보존한다. 개별 API 파일만 교체하면 신규 모듈이 누락된다.
+4. 서비스를 시작한다. DB 변경과 수동 보고서 정리는 자동 실행된다. 별도 DB 초기화·장비 삭제 SQL은 실행하지 않는다.
+5. 브라우저를 강력 새로고침하고 서버 점검, 영향 후보, 메뉴, 장비 삭제를 확인한다. 이어서 Agent를 갱신한다.
+
+Rocky Linux 확인:
+
+```bash
+sudo systemctl restart netguard
+sudo journalctl -u netguard -n 150 --no-pager | grep -Ei 'manual check reports|report file|error|failed'
+sudo -u postgres psql -d netguard -c "SELECT name, completed_at FROM maintenance_migrations; SELECT count(*) AS pending_files FROM retired_report_files;"
+```
+
+Windows 중앙 서버는 기존 서비스 이름이 `NetGuard`인 경우 관리자 PowerShell에서:
+
+```powershell
+Restart-Service -Name NetGuard
+Get-Service -Name NetGuard
+```
+
+서비스 이름이 다르면 실제 등록 이름을 사용한다. 로그 위치와 백업 절차는 [Windows 운영](OPERATIONS_WINDOWS.md), [Rocky 운영](OPERATIONS_ROCKY.md)을 따른다.
+
+`Retired manual check reports`는 DB 정리 완료 로그다. 파일 삭제 실패는 `retired_report_files`에 남겨 다음 기동에 재시도한다. 관리 저장소 밖·심볼릭 링크 경로는 자동 삭제하지 않는다. 경로를 검토한 관리자만 별도로 처리한다. systemd `ProtectSystem`으로 구형 보고서 디렉터리가 읽기 전용이면 그 **보고서 디렉터리만** 쓰기 허용하거나 관리자 검토 후 해당 원본을 삭제한다. `/opt/netguard/backend` 전체에 쓰기 권한을 부여하지 않는다. DB/파일 백업은 자동 삭제하지 않는다.
+
+## 연결키 자동 등록
+
+- 신규 Agent는 `remote_checks.enabled=true`와 64자리 키를 생성한다. 키는 로컬 `agent_config.json`의 `remote_checks.token`에만 평문 저장되며 중앙에는 SHA-256 해시를 저장한다. 화면·설치 로그에 키를 출력하지 않는다.
+- 업데이트 시 정상 기존 키와 설정을 유지한다. 키가 없는 구형 설정에만 새 키를 생성한다. 잘못된 기존 키 형식은 설정을 덮어쓰지 않고 오류 처리한다.
+- 최초 등록과 메트릭 전송에서 키를 중앙에 전달한다. 서버 점검 화면에서 Agent 최근 접속이 갱신되면 원격 실행 가능하다. 수집 주기만큼 기다린다.
+- 이미 다른 연결키가 등록된 서버는 새 키로 자동 덮어쓰지 않는다. HTTP 403이면 기존 설정/백업의 키를 우선 복구한다. 기존 설정을 잃었다면 관리자 `연결키` 기능으로 중앙 키를 재발급하고 해당 Agent 설정에 반영한 뒤 재시작한다. 다른 서버 키를 복제하지 않는다.
+- 이는 **원격 점검 연결키** 자동화이다. 기존 `X-Agent-Key` 등록 인증은 계속 필요하다. 공유 API 키와 구분한다. 초기 자동 등록은 기존 Agent 등록 신뢰 범위 안에서만 허용된다.
+- HTTP는 키·점검 결과를 암호화하지 않는다. 운영은 내부 HTTPS와 접근 제한을 사용하고 Agent 등록 API를 인터넷에 공개하지 않는다. HTTPS 미구성 상태에서 통신 암호화가 추가되는 것은 아니다.
+- 서버에서 Agent로 인바운드 포트를 열지 않는다. Agent가 기존 NetGuard 주소로 접속하여 고정된 두 종류의 점검 작업을 가져온다. 임의 셸 명령은 실행할 수 없다.
+
+## Windows Agent
+
+전체 Windows ZIP을 `C:\NetGuard-Agent` **밖**의 임시 배포 폴더에 해제한다. Windows PowerShell 5.1 이상이 필요하다. 모든 BAT/PS1과 `check_scripts`를 함께 반입한다.
+
+신규 설치는 `agent\install.bat`, 기존 설치 갱신은 `agent\update_agent.bat`를 실행한다. 관리자 권한이 필요하며 기존 설정이 있으면 `install.bat`도 자동 갱신한다.
+
+갱신 순서: 패키지 구문 검사 > 기존 설정 읽기/키 준비 > 관리자 전용 백업 > 기존 NetGuardAgent 서비스·예약 작업·해당 경로 Agent 종료 > 관리 대상 파일 교체 > 서비스 또는 예약 작업 등록·백그라운드 시작. 일반 Python/PowerShell 프로세스는 일괄 종료하지 않는다. 실행 중인 원격 점검이 감지되면 완료 후 다시 실행한다.
+
+- 설정·서버명·IP 지정·장비 식별자·로그는 유지한다. 기존 프로그램 백업은 `%ProgramData%\NetGuard-Agent-Backups\<ID>`에 보관한다.
+- 실패 시 설치 완료로 표시하지 않는다. 백업 경로와 오류를 확인한다. 수집 성공은 `agent.log`의 `OK`와 중앙 마지막 수신 시간을 함께 확인한다.
+- 설치 창을 닫아도 서비스/예약 작업으로 실행되며 재부팅 시 자동 시작한다.
+
+```powershell
+Get-Service NetGuardAgent -ErrorAction SilentlyContinue
+Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction SilentlyContinue
+Get-Content C:\NetGuard-Agent\agent.log -Tail 30
+```
+
+삭제는 관리자 창에서 `C:\NetGuard-Agent\uninstall_agent.bat`를 실행하고 `REMOVE`를 입력한다. 서비스/작업 및 프로그램 파일을 삭제하되 설정과 로그는 보관한다. 완전한 로컬 설정·로그 삭제가 필요할 때만:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\NetGuard-Agent\uninstall_agent.ps1 -ConfirmRemoval -PurgeData
+```
+
+관리자 백업은 별도 보관되며 위 명령으로 삭제되지 않는다. 백업에도 연결키가 포함되므로 접근 통제를 유지한다. 비표준 경로 또는 재분석 지점이 있으면 자동 삭제를 거부한다.
+
+## Linux Agent
+
+전체 Linux ZIP 해제 후 패키지의 `scripts` 디렉터리에서 실행한다. Python 3.6 이상을 사용하며 Rocky 8의 `/usr/libexec/platform-python`도 자동 탐지한다.
+
+```bash
+sudo bash ./install_agent_linux.sh --check
+sudo bash ./install_agent_linux.sh --update
+```
+
+신규 설치는 `--update` 없이 실행한다. 표준 `/opt/netguard-agent`와 `netguard-agent.service`만 관리한다. 갱신 전에 `/var/backups/netguard-agent.*`에 기존 프로그램·설정·unit을 백업한다. 기존 ngagent 계정·설정·장비 식별자·서비스 자동 시작 설정은 유지한다. 신규 설치는 systemd 자동 시작을 활성화한다. 기존 서비스를 의도적으로 disable한 경우 업데이트는 이를 임의로 enable하지 않는다.
+
+`sudo`, `visudo`, `timeout`이 있으면 고정 점검용 root wrapper를 자동 설치한다. 없으면 일반 메트릭 수집은 설치하되 원격 점검 준비 필요 경고를 표시한다. 승인된 오프라인 OS 패키지를 먼저 반입하고 다음을 실행한다:
+
+```bash
+sudo bash ./enable_remote_checks_linux.sh --enable
+sudo systemctl restart netguard-agent
+sudo systemctl is-enabled netguard-agent
+sudo systemctl status netguard-agent --no-pager
+sudo journalctl -u netguard-agent -n 50 --no-pager
+```
+
+Agent 본체는 ngagent로 실행되고 고정된 취약점/정기 점검만 제한된 wrapper 권한을 사용한다. 활성 점검이 없는 유지보수 시간에 업데이트한다. 갱신 중 중단된 점검은 자동 재실행하지 않으며 상태 확인 후 관리자가 새 작업을 요청한다.
+
+삭제는 배포 패키지 `scripts`에서:
+
+```bash
+sudo bash ./uninstall_agent_linux.sh
+```
+
+`REMOVE` 확인 후 서비스, 관리 프로그램, 점검 wrapper와 전용 sudoers를 제거한다. 설정·로그·ngagent 계정·`/var/lib/netguard-checks` 결과는 보관한다. 비대화형 삭제는 `--yes`; `/opt/netguard-agent`의 설정·로그까지 영구 삭제하려면 `--purge-data`를 사용한다. `/var/lib/netguard-checks`와 관리자 백업은 이 옵션으로도 삭제하지 않는다. 보관 설정으로 재설치하면 장비 식별자와 키를 재사용한다.
+
+## 장비 삭제와 복원
+
+장비 관리의 삭제는 운영 목록에서 장비를 제거하고 자동 재등록을 차단한다. 같은 Agent ID로 다른 IP를 보고해도 차단한다. 구형 Agent는 기존 IP/서버명 기준으로 차단한다. DB에는 차단 식별자와 수집 이력 보존을 위한 비활성 행이 남는다. DB 행을 직접 지우면 차단 근거도 사라지므로 직접 DELETE하지 않는다.
+
+삭제 시 원격 연결키를 폐기하고 대기 작업은 취소, 실행 중 작업은 상태 불명으로 표시한다. 이미 서버에서 시작한 점검을 중앙 장비 삭제만으로 강제 종료하지는 않는다. 해당 서버의 Agent 자체를 중지/제거하려면 위 OS 삭제 기능을 함께 사용한다. Agent 로그의 HTTP 410은 관리자 삭제에 따른 정상 차단이다.
+
+재사용은 관리자 장비 관리의 `삭제된 Agent · 재등록 차단` 목록에서 `재등록 허용`을 눌러 명시적으로 복원한다. 이후 Agent가 다시 전송하면 자동 연결된다. 운영자는 장비 삭제·복원·원격 점검 실행 권한이 없다.
+
+## 서버 점검 및 영향 후보 확인
+
+- `보안 > 서버 점검`: 서버별 취약점 점검/정기 점검 요청, 실행 날짜·종류·상태 조회, 결과 상세 확인.
+- 기존 파일 업로드 버튼과 업로드 요약 화면은 제거했다. 기존 업로드 API는 관리자에게도 HTTP 410을 반환한다.
+- 취약점 보안공지의 영향 후보는 서버명+IP별 한 줄이며 여러 소프트웨어/버전은 같은 행에 표시한다. 다른 IP는 별도 서버로 남긴다. 후보는 확정 취약 판정이 아니다.
+- `보안 > 취약점` 바로 아래 `소프트웨어 검색`에서 서버명/IP/제품/버전 검색을 계속 사용할 수 있다.
+
+## 검증 범위
+
+2026-11-29 검증 결과: 전체 회귀 125개 중 114개 통과, Linux 전용 11개는 별도 환경에서 실행했다. Rocky 8/Python 3.6.8 및 Rocky 9/Python 3.9 설치 테스트 각 19개 통과, 네트워크 차단 컨테이너의 고정 점검 실행·결과 재전송 테스트 통과. Windows 설치 관련 읽기 전용/모의 테스트 12개 통과. 브라우저에서 영향 후보·메뉴·점검 요청/취소/상세·엑셀·장비 삭제/재등록 허용·운영자 권한·모바일 레이아웃을 확인했다.
+
+개발 PC의 격리 PostgreSQL 및 브라우저 샘플에서 API·삭제·복원·업로드 정리·중복 표시를 검증한다. Linux 설치 테스트는 Rocky 컨테이너에서 파일·권한·설정 보존과 실제 Python 수집을 검증하고 systemctl은 모의 실행한다. Windows는 PowerShell 구문·설치 도우미·경로 제한을 검증하며, 고객 OS의 실제 서비스 등록과 재부팅은 운영 반영 후 별도 확인한다. 테스트 통과를 운영 서버 적용 완료로 간주하지 않는다.

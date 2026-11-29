@@ -432,9 +432,43 @@ async def remove_device(device_id: int, request: Request):
     _require_admin(request)
     from database import get_db_pool
     pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("UPDATE devices SET enabled = FALSE WHERE id = $1", device_id)
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_agent_registration'))")
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_check_job'),$1)",device_id)
+        row = await conn.fetchrow('UPDATE devices SET enabled=FALSE WHERE id=$1 RETURNING id,ip_address',device_id)
+        if not row:
+            raise HTTPException(404,'Device not found')
+        await conn.execute('DELETE FROM agent_check_access WHERE device_id=$1',device_id)
+        await conn.execute("UPDATE agent_check_jobs SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'unknown' END,completed_at=NOW(),detail='Device deleted by administrator' WHERE device_id=$1 AND status IN ('queued','running')",device_id)
+    from api.agent_routes import AGENT_LIVE_RESULTS
+    for ip, cached in list(AGENT_LIVE_RESULTS.items()):
+        if cached.get('device_id')==device_id or ip==str(row['ip_address']):
+            AGENT_LIVE_RESULTS.pop(ip,None)
     return {"status": "deleted"}
+
+
+@router.get('/devices/deleted-agents')
+async def deleted_agents(request:Request):
+    _require_admin(request)
+    from database import get_db_pool
+    pool=await get_db_pool()
+    async with pool.acquire() as conn:
+        rows=await conn.fetch("SELECT id,name,host(ip_address) AS ip_address FROM devices WHERE NOT enabled AND snmp_version='agent' ORDER BY name")
+    return [dict(row) for row in rows]
+
+
+@router.post('/devices/{device_id}/restore-agent')
+async def restore_agent(device_id:int,request:Request):
+    _require_admin(request)
+    from database import get_db_pool
+    pool=await get_db_pool()
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtext('netguard_agent_registration'))")
+        row=await conn.fetchrow("UPDATE devices SET enabled=TRUE,updated_at=NOW() WHERE id=$1 AND NOT enabled AND snmp_version='agent' RETURNING id",device_id)
+        if not row:
+            raise HTTPException(404,'Deleted Agent device not found')
+    logger.info('Agent device restored explicitly: id=%s',device_id)
+    return {'status':'restored','id':device_id}
 
 
 # ===== METRICS =====
@@ -768,35 +802,13 @@ async def upload_check_report(
     os_type: Optional[str] = Form(None),
 ):
     _require_admin(request)
-    from database import get_db_pool
-    from security.check_reports import save_report
-
-    data = await report_file.read()
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        result = await save_report(conn, report_file.filename or "report.dat", data, {
-            "run_type": run_type,
-            "hostname": hostname,
-            "ip_address": ip_address,
-            "os_type": os_type,
-        })
-    return {"status": "ok", **result}
+    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 서버 점검을 이용하세요.')
 
 
 @router.post("/security/checks/reports/json", summary="Upload a base64 report")
 async def upload_check_report_json(payload: CheckReportImport, request: Request):
     _require_admin(request)
-    from database import get_db_pool
-    from security.check_reports import save_report
-
-    try:
-        data = base64.b64decode(payload.content_base64)
-    except Exception:
-        raise HTTPException(400, "Invalid base64 report content")
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        result = await save_report(conn, payload.filename, data, payload.dict())
-    return {"status": "ok", **result}
+    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 서버 점검을 이용하세요.')
 
 
 @router.get("/security/checks/files/{file_id}/download", summary="Download an imported report file")

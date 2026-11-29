@@ -1,0 +1,100 @@
+# Fixed-path lifecycle helpers. Never stop general Python/PowerShell processes.
+function New-AgentRemoteSettings {
+    param($Existing)
+    if ($Existing -and $Existing.token) {
+        if ([string]$Existing.token -cnotmatch '^[0-9a-f]{64}$') { throw 'Existing remote check token is invalid; configuration was not changed.' }
+        return $Existing
+    }
+    $bytes = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
+    return @{ enabled=$true; token=([BitConverter]::ToString($bytes)).Replace('-','').ToLowerInvariant() }
+}
+
+function Assert-AgentInstallPath {
+    param([string]$Path)
+    $full=[IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if ($full -ine 'C:\NetGuard-Agent') { throw 'Only C:\NetGuard-Agent is managed by this installer.' }
+    if (Test-Path -LiteralPath $full) {
+        $items=@(Get-Item -LiteralPath $full)+@(Get-ChildItem -LiteralPath $full -Recurse -Force -ErrorAction Stop)
+        foreach ($item in $items) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Refusing Agent directory containing a reparse point.' }
+        }
+    }
+}
+
+function Test-AgentOwnedCommand {
+    param([string]$CommandLine,[string]$InstallDir)
+    $path=[regex]::Escape([IO.Path]::GetFullPath($InstallDir).TrimEnd('\'))
+    return $CommandLine -match ('(?i)(?:^|[\s"''])'+$path+'[\\/]netguard_agent\.(?:ps1|py)(?:$|[\s"''])')
+}
+
+function Get-AgentManagedFiles {
+    @('netguard_agent.py','netguard_agent.ps1','software_inventory.py','software_inventory.ps1',
+      'remote_checks.py','remote_checks.ps1','windows_agent_common.ps1','agent_lifecycle.ps1',
+      'restart_agent.ps1','restart_agent.bat','start_agent_background.ps1','start_agent_background.bat',
+      'uninstall_agent.ps1','uninstall_agent.bat','check_scripts/CVE_Check.ps1','check_scripts/Maintenance_Windows.ps1')
+}
+
+function Stop-AgentInstallation {
+    param([string]$InstallDir)
+    Assert-AgentInstallPath $InstallDir
+    $checkPath=[regex]::Escape($InstallDir.TrimEnd('\'))
+    foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+        if ($process.CommandLine -match ('(?i)(?:^|[\s"''])'+$checkPath+'[\\/](?:remote_checks\.ps1|check_scripts[\\/](?:CVE_Check|Maintenance_Windows)\.ps1)(?:$|[\s"''])')) {
+            throw 'A remote check is running. Wait for completion before updating or uninstalling the Agent.'
+        }
+    }
+    $svc=Get-Service -Name NetGuardAgent -ErrorAction SilentlyContinue
+    if ($svc) {
+        Stop-Service -Name NetGuardAgent -Force -ErrorAction Stop
+        $svc.WaitForStatus([ServiceProcess.ServiceControllerStatus]::Stopped,[TimeSpan]::FromSeconds(30))
+    }
+    $task=Get-AgentTask 'NetGuardAgent'
+    if ($task) { Stop-AgentTask 'NetGuardAgent'; Remove-AgentTask 'NetGuardAgent' }
+    foreach ($process in @(Get-CimInstance Win32_Process -ErrorAction Stop)) {
+        if ($process.ProcessId -ne $PID -and (Test-AgentOwnedCommand $process.CommandLine $InstallDir)) {
+            Stop-Process -Id $process.ProcessId -Force -ErrorAction Stop
+        }
+    }
+    if ($svc) {
+        & sc.exe delete NetGuardAgent | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Failed to remove NetGuardAgent service.' }
+        $svc.Dispose()
+        for ($i=0;$i -lt 20;$i++) {
+            if (-not (Get-Service -Name NetGuardAgent -ErrorAction SilentlyContinue)) { return }
+            Start-Sleep -Milliseconds 500
+        }
+        throw 'Service is still marked for deletion; close Services console and retry.'
+    }
+}
+
+function Backup-AgentInstallation {
+    param([string]$InstallDir)
+    Assert-AgentInstallPath $InstallDir
+    $root=Join-Path $env:ProgramData 'NetGuard-Agent-Backups'
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    if ((Get-Item -LiteralPath $root).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Backup directory must not be a reparse point.' }
+    & icacls.exe $root /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to protect Agent backup directory.' }
+    $backup=Join-Path $root ([Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    foreach ($name in (@(Get-AgentManagedFiles)+@('agent_config.json'))) {
+        $source=Join-Path $InstallDir $name
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            $target=Join-Path $backup $name
+            New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+            Copy-Item -LiteralPath $source -Destination $target
+        }
+    }
+    return $backup
+}
+
+function Remove-AgentManagedFiles {
+    param([string]$InstallDir)
+    Assert-AgentInstallPath $InstallDir
+    foreach ($name in Get-AgentManagedFiles) {
+        $path=Join-Path $InstallDir $name
+        if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+    }
+}

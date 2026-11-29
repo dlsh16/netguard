@@ -98,7 +98,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderPage(currentPage);
   // Keep NVD indexing off the dashboard's initial render path.
   loadCVEs();
-  loadCheckResults().then(() => { if (currentPage === 'security-checks') renderPage(currentPage); });
+
   loadThresholds();
   setInterval(() => loadAll().then(() => renderPage(currentPage)), 60000);
 });
@@ -584,7 +584,7 @@ function navigateTo(page) {
   const titles = {
     dashboard:'전체 대시보드', servers:'서버 모니터링', switches:'스위치 모니터링',
     environment:'항온항습 / UPS', processes:'소프트웨어 검색',
-    security:'취약점 (CVE/CWE/CVSS)', 'security-checks':'점검 결과 저장', events:'이벤트 로그',
+    security:'취약점 (CVE/CWE/CVSS)', 'security-checks':'서버 점검', events:'이벤트 로그',
     thresholds:'임계값 설정', alerts:'알림 설정', devices:'장비 관리',
     users:'사용자 관리', changelog:'업데이트 내역'
   };
@@ -1359,15 +1359,7 @@ async function renderSecurity() {
 
 // ===== SCRIPT CHECK RESULTS =====
 async function renderSecurityChecks() {
-  window.NetGuardOperations.checks();
-  if (!state.checkResults._loaded) { await loadCheckResults(); }
-  const summary = state.checkResults.summary || {};
-  setEl('check-summary-runs', summary.run_count ?? 0);
-  setEl('check-summary-servers', summary.server_count ?? 0);
-  setEl('check-summary-fail', summary.fail_count ?? 0);
-  setEl('check-summary-warn', summary.warn_count ?? 0);
-  renderCheckRuns();
-  renderCheckServerSummary();
+  await window.NetGuardOperations.checks();
 }
 
 function checkStatusBadge(status) {
@@ -1450,29 +1442,7 @@ async function showCheckRunResults(id, title) {
   }
 }
 
-async function uploadCheckReport() {
-  if (!isAdminUser()) { showToast('관리자 권한이 필요합니다.'); return; }
-  const file = document.getElementById('check-report-file')?.files?.[0];
-  if (!file) { showToast('업로드할 결과 파일을 선택하세요.'); return; }
-  const form = new FormData();
-  form.append('report_file', file);
-  form.append('run_type', document.getElementById('check-upload-type')?.value || 'security');
-  const token = localStorage.getItem('ng_token') || '';
-  try {
-    const r = await fetch('/api/security/checks/reports', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${token}` },
-      body: form
-    });
-    if (!r.ok) throw new Error(`${r.status}`);
-    const result = await r.json();
-    await loadCheckResults();
-    renderSecurityChecks();
-    showToast(`결과 저장 완료: ${result.imported_results || 0}건`);
-  } catch (e) {
-    showToast('결과 업로드 실패: ' + e.message);
-  }
-}
+
 
 async function downloadCheckReport(fileId, filename) {
   const token = localStorage.getItem('ng_token') || '';
@@ -1691,7 +1661,11 @@ async function renderDevicesLegacy() {
 
 async function deleteDevice(id) {
   const device = state.devices.find(d => d.id === id);
-  if (!device || !confirm(`"${device.name}" 장비를 삭제하시겠습니까?`)) return;
+  if (!device) return;
+  const message = device.snmp_version === 'agent'
+    ? `"${device.name}" 장비를 삭제하고 Agent 재등록을 차단하시겠습니까? 서버에 설치된 Agent 프로그램은 별도로 제거해야 합니다.`
+    : `"${device.name}" 장비를 삭제하시겠습니까?`;
+  if (!confirm(message)) return;
   try {
     await api('/devices/' + id, 'DELETE');
     state.devices = state.devices.filter(d => d.id !== id);
@@ -2496,6 +2470,7 @@ async function completeCVE(id) {
 }
 
 async function renderDevices() {
+  window.NetGuardOperations.deletedAgents();
   const tbody = document.getElementById('devices-tbody');
   if (!tbody) return;
   if (state.devices.length === 0) {

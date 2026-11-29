@@ -74,5 +74,21 @@
   });
   $('ops-export-assets').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{const r=await fetch('/api/assets/export.xlsx',{headers:{Authorization:'Bearer '+localStorage.getItem('ng_token')}});if(!r.ok)throw new Error('엑셀 다운로드 실패: '+r.status);const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='NetGuard-정보자산목록.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(err){showToast(err.message);}finally{btn.disabled=false;}};
   setInterval(()=>{if(document.hidden)return;if($('page-security-checks').classList.contains('active'))checks(true);if($('page-security').classList.contains('active')&&!nvd)advisories(true);},30000);
-  window.NetGuardOperations={security,checks};icons();
+  async function deletedAgents(){
+    $('ops-deleted-agents').hidden=!isAdminUser();
+    if(!isAdminUser())return;
+    try{
+      const rows=await api('/devices/deleted-agents');
+      $('ops-deleted-agent-rows').innerHTML=rows.map(d=>`<tr><td>${esc(d.name)}</td><td>${esc(d.ip_address)}</td><td><button class="btn-sm" data-restore-agent="${d.id}"><i data-lucide="rotate-ccw"></i>재등록 허용</button></td></tr>`).join('')||'<tr><td colspan="3">삭제된 Agent 없음</td></tr>';
+      icons();
+    }catch(e){$('ops-deleted-agent-rows').textContent=e.message;}
+  }
+  $('ops-deleted-agents').onclick=async e=>{
+    const button=e.target.closest('[data-restore-agent]');if(!button)return;
+    if(!confirm('이 Agent의 재등록을 다시 허용하시겠습니까?'))return;
+    button.disabled=true;
+    try{await api(`/devices/${button.dataset.restoreAgent}/restore-agent`,'POST');await loadAll();await renderDevices();}
+    catch(err){showToast(err.message);button.disabled=false;}
+  };
+  window.NetGuardOperations={security,checks,deletedAgents};icons();
 })();

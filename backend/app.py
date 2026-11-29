@@ -44,7 +44,7 @@ logger = logging.getLogger('netguard')
 
 app = FastAPI(
     title="NetGuard SNMP Dashboard API",
-    version="1.2.68",
+    version="1.2.69",
     docs_url="/api/docs",
     redoc_url=None
 )
@@ -183,7 +183,8 @@ async def collection_loop():
 
             await _save_metrics(pool, devices, snmp_results, env_data)
 
-            agent_results = get_agent_live_results()
+            enabled_ids = {d['id'] for d in devices if d.get('enabled', True)}
+            agent_results = [r for r in get_agent_live_results() if r.get('device_id') in enabled_ids]
             db_agent_results = await _load_recent_agent_results(pool, devices, agent_results)
             results = snmp_results + agent_results + db_agent_results
             _attach_device_identity(devices, results)

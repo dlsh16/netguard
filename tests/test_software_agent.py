@@ -105,7 +105,7 @@ class SoftwareCollectorTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
                     self.assertIn(b'status=ok', result.stdout)
             self.assertEqual(len(reports), 2)
-            for (endpoint, key, report), version in zip(reports, ('1.2.68', '1.2.68')):
+            for (endpoint, key, report), version in zip(reports, ('1.2.69', '1.2.69')):
                 self.assertEqual(endpoint, '/api/agent/software')
                 self.assertEqual(key, 'fixture-only')
                 self.assertEqual(report['hostname'], 'fixture-agent')

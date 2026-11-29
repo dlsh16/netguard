@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# NetGuard Linux Agent installer 1.2.68. Offline: no dnf/apt/pip or network downloads.
+# NetGuard Linux Agent installer 1.2.69. Offline: no dnf/apt/pip or network downloads.
 set -euo pipefail
 umask 077
 
 info() { printf '[NetGuard-Agent] %s\n' "$*"; }
 fail() { printf '[ERROR] %s\n' "$*" >&2; exit 1; }
 MODE=install
+RETAINED_CONFIG=0
 case "${1:-}" in
     --check) MODE=check ;;
     --update) MODE=update ;;
@@ -37,6 +38,10 @@ for file in netguard_agent.py software_inventory.py remote_checks.py restart_age
     [[ -f $AGENT_SRC/$file ]] || fail "Required package file missing: agent/$file"
 done
 bash -n "$AGENT_SRC/restart_agent.sh"
+for file in cve_check_linux.sh maintenance_linux.sh; do
+    [[ -f $AGENT_SRC/check_scripts/$file ]] || fail "Check script missing: $file"
+    bash -n "$AGENT_SRC/check_scripts/$file"
+done
 
 PYTHON_BIN=''
 for candidate in "${NETGUARD_AGENT_PYTHON:-}" python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python3.7 python3.6 python3 /usr/libexec/platform-python; do
@@ -60,9 +65,10 @@ fi
 exec 9>/run/lock/netguard-agent-install.lock
 flock -n 9 || fail 'Another NetGuard Agent installation is in progress.'
 
-# Refuse implicit reinstallation; updates preserve config bytes and the existing unit.
+# Updates replace managed Agent code while preserving identity and service settings.
 if [[ $MODE == install ]]; then
-    [[ ! -e $CONFIG_FILE && ! -e $SERVICE_FILE ]] || fail 'Existing installation found. Use --update; configuration will not be overwritten.'
+    [[ ! -e $SERVICE_FILE ]] || fail 'Existing installation found. Use --update; configuration will not be overwritten.'
+    if [[ -f $CONFIG_FILE ]]; then RETAINED_CONFIG=1; fi
     [[ $(systemctl show "$SERVICE" -p LoadState --value) == not-found ]] || fail 'An existing service already uses this name; review it before installing.'
 else
     [[ -f $CONFIG_FILE && -f $SERVICE_FILE ]] || fail '--update requires an existing config and /etc/systemd/system/netguard-agent.service.'
@@ -77,6 +83,9 @@ STAGE=$(mktemp -d /tmp/netguard-agent-install.XXXXXXXX)
 trap 'rm -rf -- "$STAGE"' EXIT
 
 if [[ $MODE == install ]]; then
+    if [[ $RETAINED_CONFIG == 1 ]]; then
+        "$PYTHON_BIN" -B "$HELPER" update-config "$CONFIG_FILE" > "$STAGE/agent_config.json"
+    else
     read -r -p 'NetGuard server URL [http://10.60.8.186:8000]: ' INPUT_URL
     read -r -s -p 'API key [netguard-agent-key-2026]: ' INPUT_KEY
     printf '\n'
@@ -89,10 +98,12 @@ if [[ $MODE == install ]]; then
     NG_INTERVAL="${INPUT_INTERVAL:-60}" NG_HOSTNAME="$INPUT_HOSTNAME" NG_TYPE="${INPUT_TYPE:-server}" NG_LOCATION="$INPUT_LOC" \
         "$PYTHON_BIN" -B "$HELPER" config > "$STAGE/agent_config.json"
     unset INPUT_KEY
+    fi
     "$PYTHON_BIN" -B "$HELPER" unit "$PYTHON_BIN" > "$STAGE/netguard-agent.service"
     systemd-analyze verify "$STAGE/netguard-agent.service"
 else
     systemd-analyze verify "$SERVICE_FILE"
+    "$PYTHON_BIN" -B "$HELPER" update-config "$CONFIG_FILE" > "$STAGE/agent_config.json"
 fi
 
 BACKUP=''
@@ -103,8 +114,12 @@ if [[ $MODE == update ]]; then
         if [[ -f $INSTALL_DIR/$file ]]; then cp -p -- "$INSTALL_DIR/$file" "$BACKUP/"; fi
     done
     cp -p -- "$SERVICE_FILE" "$BACKUP/netguard-agent.service"
-    info "Backup: $BACKUP (root-only). Configuration and unit contents will be preserved."
+    info "Backup: $BACKUP (root-only). Identity and existing keys will be preserved."
     systemctl stop "$SERVICE"
+    "$PYTHON_BIN" -B "$HELPER" stop-owned
+    for file in netguard_agent.py software_inventory.py remote_checks.py restart_agent.sh; do
+        rm -f -- "$INSTALL_DIR/$file"
+    done
 fi
 
 if ! id ngagent >/dev/null 2>&1; then
@@ -118,9 +133,14 @@ install -o root -g ngagent -m 0640 "$AGENT_SRC/netguard_agent.py" "$AGENT_SRC/so
 install -d -o root -g ngagent -m 0750 "$INSTALL_DIR/check_scripts"
 install -o root -g ngagent -m 0640 "$AGENT_SRC/check_scripts/cve_check_linux.sh" "$AGENT_SRC/check_scripts/maintenance_linux.sh" "$INSTALL_DIR/check_scripts/"
 install -o root -g ngagent -m 0750 "$AGENT_SRC/restart_agent.sh" "$INSTALL_DIR/"
+install -o root -g ngagent -m 0640 "$STAGE/agent_config.json" "$CONFIG_FILE"
 if [[ $MODE == install ]]; then
-    install -o root -g ngagent -m 0640 "$STAGE/agent_config.json" "$CONFIG_FILE"
     install -o root -g root -m 0644 "$STAGE/netguard-agent.service" "$SERVICE_FILE"
+fi
+if [[ -f $SCRIPT_DIR/enable_remote_checks_linux.sh ]] && command -v visudo >/dev/null && command -v sudo >/dev/null && command -v timeout >/dev/null; then
+    bash "$SCRIPT_DIR/enable_remote_checks_linux.sh" --enable
+else
+    info 'Remote check runner unavailable: prepare approved sudo/timeout OS packages, then run enable_remote_checks_linux.sh --enable.'
 fi
 
 # Validate with the actual service account before attempting startup.

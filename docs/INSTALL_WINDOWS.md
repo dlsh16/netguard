@@ -1,4 +1,6 @@
 ﻿# NetGuard SNMP Dashboard
+> v1.2.69 / 2026-11-29 최신 안내: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md). 중앙 서버를 먼저 갱신합니다. 기존 업로드 보고서는 첫 기동 시 영구 삭제되므로 DB와 보고서 저장소를 먼저 백업하세요. 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
+
 # Windows 설치 및 운영 메뉴얼
 
 > 2026-11-27 / v1.2.68: [RSS·원격 점검·XLSX·링크 감지 설치](OPERATIONS_UPDATE_GUIDE.md) 및 [Windows 운영 메뉴얼](OPERATIONS_WINDOWS.md)을 먼저 따른다. 중앙 서버부터 갱신하며 기존 DB/설정을 초기화하지 않는다. 아래 항목은 이전 버전 이력이다.

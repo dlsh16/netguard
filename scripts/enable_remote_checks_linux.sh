@@ -17,4 +17,4 @@ trap 'rm -f -- "$temp"' EXIT
 printf 'ngagent ALL=(root) NOPASSWD: /usr/local/sbin/netguard-run-check\n' > "$temp"
 visudo -cf "$temp"
 install -o root -g root -m 0440 "$temp" /etc/sudoers.d/netguard-checks
-echo 'Fixed security/maintenance runner enabled. Configure this device remote_checks token, then restart netguard-agent.'
+echo 'Fixed security/maintenance runner enabled. The installed Agent enrolls its per-device key automatically.'

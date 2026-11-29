@@ -12,9 +12,9 @@ from uuid import uuid4
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 import asyncpg
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI,Request
 from agent_identity import init_agent_identity_schema
-from api import agent_routes
+from api import agent_routes,routes,check_job_routes
 from software_inventory import init_inventory_schema
 
 
@@ -35,6 +35,7 @@ class IdentityApiTests(unittest.IsolatedAsyncioTestCase):
                 CREATE TABLE metrics(time TIMESTAMPTZ,device_id INTEGER REFERENCES devices(id),metric_name TEXT,value DOUBLE PRECISION);
                 CREATE TABLE thresholds(device_id INTEGER,metric_name TEXT,warn_value DOUBLE PRECISION,crit_value DOUBLE PRECISION);
                 CREATE TABLE users(id SERIAL PRIMARY KEY,name TEXT);
+                CREATE TABLE agent_check_jobs(device_id INT,status TEXT,completed_at TIMESTAMPTZ,detail TEXT);
                 INSERT INTO users(name) VALUES('preserved-admin');''')
             await init_agent_identity_schema(conn)
             await init_agent_identity_schema(conn)
@@ -42,6 +43,12 @@ class IdentityApiTests(unittest.IsolatedAsyncioTestCase):
         self.patch = patch.object(agent_routes, 'get_db_pool', AsyncMock(return_value=self.pool))
         self.patch.start()
         app = FastAPI(); app.include_router(agent_routes.router)
+        @app.middleware('http')
+        async def test_user(request:Request,call_next):
+            request.state.user={'role':request.headers.get('X-Test-Role','admin')}
+            return await call_next(request)
+        for path,endpoint,methods in [('/api/devices/{device_id}',routes.remove_device,['DELETE']),('/api/devices/deleted-agents',routes.deleted_agents,['GET']),('/api/devices/{device_id}/restore-agent',routes.restore_agent,['POST'])]:
+            app.add_api_route(path,endpoint,methods=methods)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test',
                                         headers={'X-Agent-Key': agent_routes.AGENT_API_KEY})
         agent_routes.AGENT_LIVE_RESULTS.clear()
@@ -133,6 +140,57 @@ class IdentityApiTests(unittest.IsolatedAsyncioTestCase):
         changed = await self.register(ip='192.0.2.2', identity=None)
         self.assertEqual(legacy.json()['device_id'], changed.json()['device_id'])
         self.assertEqual((await self.inventory(ip='192.0.2.2', identity=None)).status_code, 200)
+
+    async def test_deleted_agents_never_resurrect_and_admin_restore_is_explicit(self):
+        import database
+        with patch.object(database,'get_db_pool',AsyncMock(return_value=self.pool)):
+            for identity,ip,name in [('a'*64,'192.0.2.10','modern'),(None,'192.0.2.11','legacy')]:
+                first=await self.register(name,ip,identity);device=first.json()['device_id']
+                agent_routes.AGENT_LIVE_RESULTS[ip]={'device_id':device}
+                self.assertEqual((await self.client.delete('/api/devices/'+str(device),headers={'X-Test-Role':'operator'})).status_code,403)
+                self.assertEqual((await self.client.delete('/api/devices/'+str(device))).status_code,200)
+                self.assertNotIn(ip,agent_routes.AGENT_LIVE_RESULTS)
+                self.assertEqual((await self.register(name,ip,identity)).status_code,410)
+                self.assertEqual((await self.metrics(ip,identity)).status_code,410)
+                self.assertFalse(await self.pool.fetchval('SELECT enabled FROM devices WHERE id=$1',device))
+                if identity:self.assertEqual((await self.register(name,'192.0.2.90',identity)).status_code,410)
+                self.assertEqual((await self.client.post('/api/devices/'+str(device)+'/restore-agent')).status_code,200)
+                self.assertEqual((await self.register(name,ip,identity)).status_code,200)
+
+    async def test_automatic_enrollment_hash_only_and_no_key_overwrite(self):
+        import hashlib
+        payload=dict(hostname='auto',ip_address='192.0.2.20',agent_id='c'*64,remote_check_token='d'*64)
+        r=await self.client.post('/api/agent/register',json=payload)
+        self.assertEqual(r.status_code,200,r.text)
+        expected=hashlib.sha256(('d'*64).encode()).hexdigest()
+        self.assertEqual(await self.pool.fetchval('SELECT token_hash FROM agent_check_access'),expected)
+        payload['remote_check_token']='e'*64
+        self.assertEqual((await self.client.post('/api/agent/register',json=payload)).status_code,200)
+        self.assertEqual(await self.pool.fetchval('SELECT token_hash FROM agent_check_access'),expected)
+
+    async def test_cloned_check_token_is_rejected_without_extra_device(self):
+        payload=dict(hostname='first',ip_address='192.0.2.21',agent_id='a'*64,remote_check_token='f'*64)
+        self.assertEqual((await self.client.post('/api/agent/register',json=payload)).status_code,200)
+        payload.update(hostname='clone',ip_address='192.0.2.22',agent_id='b'*64)
+        self.assertEqual((await self.client.post('/api/agent/register',json=payload)).status_code,409)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM devices'),1)
+
+    async def test_delete_concurrent_metrics_cannot_reactivate_and_revokes_jobs(self):
+        import database
+        response=await self.register()
+        device=response.json()['device_id']
+        await self.pool.execute("INSERT INTO agent_check_access(device_id,token_hash) VALUES($1,'fixture-hash')",device)
+        await self.pool.execute("INSERT INTO agent_check_jobs(device_id,status) VALUES($1,'queued'),($1,'running')",device)
+        with patch.object(database,'get_db_pool',AsyncMock(return_value=self.pool)):
+            responses=await asyncio.gather(self.metrics(),self.client.delete('/api/devices/'+str(device)),self.metrics())
+        self.assertEqual(responses[1].status_code,200)
+        self.assertTrue(all(r.status_code in (200,410) for r in responses))
+        self.assertFalse(await self.pool.fetchval('SELECT enabled FROM devices'))
+        self.assertFalse(agent_routes.AGENT_LIVE_RESULTS)
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM agent_check_access'),0)
+        self.assertEqual({r['status'] for r in await self.pool.fetch('SELECT status FROM agent_check_jobs')},{'cancelled','unknown'})
+        self.assertEqual((await self.metrics()).status_code,410)
+        self.assertEqual((await self.client.get('/api/agent/devices')).json(),[])
 
 
 if __name__ == '__main__':
