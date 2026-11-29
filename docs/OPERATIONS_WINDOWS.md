@@ -15,6 +15,8 @@ Get-Content C:\NetGuard\logs\netguard.log -Tail 100 -Wait
 
 ## Agent
 
+v1.2.70 삭제 도구: `uninstall_agent.bat` 일반 실행 > UAC 승인 > 관리자 창에서 `REMOVE` 입력. 승인 취소 시 Agent는 그대로 유지한다. v1.2.69의 관리자 권한 오류는 BAT 우클릭 > 관리자 권한으로 실행으로도 해결된다. 새 ZIP의 `agent` 폴더에서 직접 삭제할 수 있으므로 재설치는 불필요하다. 기본 삭제는 설정/로그를 보관한다. [상세 절차](AGENT_LIFECYCLE_GUIDE.md#windows-agent). 이번 핫픽스에 중앙 서버 재시작이나 DB 작업은 필요 없다.
+
 ```powershell
 Get-Service NetGuardAgent -ErrorAction SilentlyContinue
 Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction SilentlyContinue

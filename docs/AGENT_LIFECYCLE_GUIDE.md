@@ -1,6 +1,8 @@
 # Agent 자동 연결·교체·삭제 및 서버 점검
 
-v1.2.69 / 2026-11-29
+v1.2.69 기능 + v1.2.70 Windows 삭제 핫픽스 / 2026-11-29
+
+> v1.2.70은 Windows 삭제 도구의 관리자 권한 요청만 수정했습니다. 아래 중앙 서버 갱신/보고서 정리는 v1.2.69 기능 배포 때의 절차이며, 이번 삭제 오류만 해결할 때는 중앙 서버·DB·Linux Agent를 변경하지 않습니다. 수집 엔진 버전 표시는 1.2.69가 유지됩니다.
 
 ## 적용 전 확인
 
@@ -77,7 +79,11 @@ Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction SilentlyContinue
 Get-Content C:\NetGuard-Agent\agent.log -Tail 30
 ```
 
-삭제는 관리자 창에서 `C:\NetGuard-Agent\uninstall_agent.bat`를 실행하고 `REMOVE`를 입력한다. 서비스/작업 및 프로그램 파일을 삭제하되 설정과 로그는 보관한다. 완전한 로컬 설정·로그 삭제가 필요할 때만:
+v1.2.70 삭제 도구는 일반 권한으로 `uninstall_agent.bat`를 실행해도 UAC 관리자 권한을 요청한다. 승인 후 새 관리자 창에서 `REMOVE`를 입력한다. 이미 관리자 권한이면 해당 창에서 확인한다. UAC를 취소하거나 `REMOVE`를 입력하지 않으면 삭제하지 않으며 취소 코드 1223을 반환한다. 관리자 권한이 없는 계정은 관리자 자격 증명이 필요하고 조직 정책이 차단하면 시스템 관리자에게 요청한다. 권한 검사를 우회하지 않는다.
+
+v1.2.69에서 `Run uninstall_agent.bat from an Administrator command prompt.`가 발생했다면 기존 BAT를 우클릭하여 **관리자 권한으로 실행**해도 된다. 수정본을 사용하려면 `NetGuard-Agent-Windows-v1.2.70.zip` 전체를 별도 폴더에 풀고 그 안의 `agent\uninstall_agent.bat`를 실행한다. 삭제하려고 Agent를 다시 설치할 필요는 없다. `uninstall_agent.bat`, `uninstall_agent.ps1`, `agent_lifecycle.ps1`, `windows_agent_common.ps1`을 서로 다른 버전으로 섞지 않는다.
+
+서비스/작업 및 관리 프로그램을 삭제하되 설정과 로그는 보관한다. 패키지를 D:에 해제해도 표준 설치 경로 `C:\NetGuard-Agent`를 대상으로 하며 배포 ZIP 폴더를 삭제하지 않는다. 실행 중인 점검이 있으면 완료 후 다시 실행한다. 완전한 로컬 설정·로그 삭제가 필요할 때만:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\NetGuard-Agent\uninstall_agent.ps1 -ConfirmRemoval -PurgeData
@@ -132,6 +138,8 @@ sudo bash ./uninstall_agent_linux.sh
 - `보안 > 취약점` 바로 아래 `소프트웨어 검색`에서 서버명/IP/제품/버전 검색을 계속 사용할 수 있다.
 
 ## 검증 범위
+
+v1.2.70: Windows 도우미/설치/삭제 테스트 16개 통과. 권한 요청은 모의 실행으로 승인 요청 인자·취소·실패·재요청 방지·종료 코드·특수문자 경로를 확인했다. 개발 PC나 고객 서버에서 실제 Agent를 삭제하거나 UAC를 승인하지 않았다.
 
 2026-11-29 검증 결과: 전체 회귀 125개 중 114개 통과, Linux 전용 11개는 별도 환경에서 실행했다. Rocky 8/Python 3.6.8 및 Rocky 9/Python 3.9 설치 테스트 각 19개 통과, 네트워크 차단 컨테이너의 고정 점검 실행·결과 재전송 테스트 통과. Windows 설치 관련 읽기 전용/모의 테스트 12개 통과. 브라우저에서 영향 후보·메뉴·점검 요청/취소/상세·엑셀·장비 삭제/재등록 허용·운영자 권한·모바일 레이아웃을 확인했다.
 

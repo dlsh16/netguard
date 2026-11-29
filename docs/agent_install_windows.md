@@ -1,6 +1,8 @@
 # NetGuard Agent - Windows 설치 매뉴얼
 
-> v1.2.69 / 2026-11-29 최신 안내: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md). 중앙 서버를 먼저 갱신합니다. 기존 업로드 보고서는 첫 기동 시 영구 삭제되므로 DB와 보고서 저장소를 먼저 백업하세요. 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
+> v1.2.70 / 2026-11-29: Windows 삭제 도구가 UAC 관리자 권한을 자동 요청하도록 수정되었습니다. 압축 해제한 새 패키지의 `agent\uninstall_agent.bat` 실행 > UAC 승인 > `REMOVE` 입력 순서입니다. 삭제를 위해 재설치할 필요는 없습니다. 중앙 서버/DB/Linux Agent 변경 없이 적용할 수 있습니다. [삭제 상세 절차](AGENT_LIFECYCLE_GUIDE.md#windows-agent).
+
+> v1.2.69 기능을 처음 도입할 때만 중앙 서버를 먼저 갱신하고 기존 업로드 보고서 삭제 전에 백업합니다. [기능 설치 가이드](AGENT_LIFECYCLE_GUIDE.md). 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
 
 > 2026-11-27 / v1.2.68: [원격 점검 설치·연결키 설정](OPERATIONS_UPDATE_GUIDE.md) 및 [Windows 운영](OPERATIONS_WINDOWS.md) 추가. `remote_checks.ps1/.py`와 두 Windows 점검 스크립트를 함께 갱신한다. 기존 JSON을 보존하고 중앙 서버를 먼저 갱신한다. 원격 점검은 기본 비활성이다.
 

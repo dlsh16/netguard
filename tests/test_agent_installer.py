@@ -100,6 +100,56 @@ class AgentInstallerTests(unittest.TestCase):
         """)
         self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
 
+    def test_uninstall_elevation_preserves_path_switches_and_child_exit(self):
+        helper=str(self.folder/'agent_lifecycle.ps1').replace("'","''")
+        script=str(self.folder/'uninstall_agent.ps1').replace("'","''")
+        result=self.powershell(". '"+helper+"'; $target='"+script+"'; "+r'''
+        function Start-Process {
+            param($FilePath,$Verb,$ArgumentList,$WindowStyle,[switch]$Wait,[switch]$PassThru,$ErrorAction)
+            if ($FilePath -ne (Join-Path $PSHOME 'powershell.exe') -or $Verb -ne 'RunAs') { throw 'Wrong elevation target' }
+            if (-not $Wait -or -not $PassThru) { throw 'Child result must be awaited' }
+            if ($ArgumentList[4] -cne ('"{0}"' -f $target) -or $ArgumentList[5] -ne '-Elevated') { throw 'Path/guard lost' }
+            $script:arguments=$ArgumentList
+            [pscustomobject]@{ExitCode=23}
+        }
+        $code=Start-AgentUninstallElevated $target -ConfirmRemoval -PurgeData
+        if ($code -ne 23 -or $script:arguments -notcontains '-ConfirmRemoval' -or $script:arguments -notcontains '-PurgeData') { throw 'Options/result lost' }
+        $code=Start-AgentUninstallElevated $target
+        if ($script:arguments -contains '-ConfirmRemoval' -or $script:arguments -contains '-PurgeData') { throw 'Unsafe default' }
+        Write-Output 'PASS'
+        ''')
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+
+    def test_uninstall_elevation_cancellation_and_other_failure_are_nonzero(self):
+        helper=str(self.folder/'agent_lifecycle.ps1').replace("'","''")
+        result=self.powershell(". '"+helper+"'; "+r'''
+        function Start-Process { throw ([ComponentModel.Win32Exception]::new(1223)) }
+        if ((Start-AgentUninstallElevated 'C:\fixture\uninstall_agent.ps1') -ne 1223) { throw 'Cancel result lost' }
+        function Start-Process { throw 'fixture failure' }
+        if ((Start-AgentUninstallElevated 'C:\fixture\uninstall_agent.ps1') -ne 1) { throw 'Failure result lost' }
+        Write-Output 'PASS'
+        ''')
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+
+    def test_uninstall_non_admin_exits_before_any_removal_or_elevation_loop(self):
+        helper=self.folder/'agent_lifecycle.ps1'
+        with helper.open('a',encoding='ascii') as file:
+            file.write("\nfunction Test-AgentAdministrator { return $false }\n"
+                       "function Start-AgentUninstallElevated { return 23 }\n"
+                       "function Assert-AgentInstallPath { throw 'MUTATION-REACHED' }\n")
+        for flags,expected in (([],23),(['-Elevated'],1)):
+            result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(self.folder/'uninstall_agent.ps1')]+flags,capture_output=True,timeout=30)
+            self.assertEqual(result.returncode,expected,result.stderr.decode(errors='replace'))
+            self.assertNotIn(b'MUTATION-REACHED',result.stderr)
+
+    def test_uninstall_bat_propagates_failure_without_real_uninstall(self):
+        # Replace only the disposable fixture entrypoint; never touch the installed Agent.
+        (self.folder/'uninstall_agent.ps1').write_text('exit 23\n',encoding='ascii')
+        command='""'+str(self.folder/'uninstall_agent.bat')+'""'
+        result=subprocess.run('cmd.exe /d /s /c '+command,input=b'\n',capture_output=True,timeout=30)
+        self.assertEqual(result.returncode,23,result.stderr.decode(errors='replace'))
+        self.assertIn(b'cancelled or failed',result.stdout)
+
     def test_wmi_ipv4_fallback_and_invalid_address_rejection(self):
         result = self.powershell("""
         function Get-Command { param($Name, $ErrorAction) return $null }

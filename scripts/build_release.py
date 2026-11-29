@@ -48,6 +48,7 @@ def source_bytes(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version', required=True)
+    parser.add_argument('--kind', choices=('all','server','windows','linux'), default='all')
     parser.add_argument('--output-dir', type=Path, default=ROOT.parent)
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
@@ -58,6 +59,8 @@ def main():
     paths = files()
     checksums = []
     for kind, label in (('server', 'NetGuard'), ('windows', 'NetGuard-Agent-Windows'), ('linux', 'NetGuard-Agent-Linux')):
+        if args.kind not in ('all',kind):
+            continue
         base = '{}-v{}'.format(label, args.version)
         archive = args.output_dir / (base + '.zip')
         selected = [name for name in paths if included(name, kind)]

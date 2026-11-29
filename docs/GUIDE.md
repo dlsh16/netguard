@@ -2,7 +2,9 @@
 
 > v1.2.69 / 2026-11-29 최신 안내: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md). 중앙 서버를 먼저 갱신합니다. 기존 업로드 보고서는 첫 기동 시 영구 삭제되므로 DB와 보고서 저장소를 먼저 백업하세요. 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
 
-> 버전: 1.2.69 | 최종 업데이트: 2026-11-29
+> 배포 버전: 1.2.70 (Windows Agent 삭제 도구 수정) | 최종 업데이트: 2026-11-29
+
+> v1.2.70은 Windows 삭제 시 UAC 자동 요청만 보강합니다. 이 수정 때문에 중앙 서버/DB/Linux Agent를 갱신하거나 서비스를 재시작할 필요는 없습니다. Agent 수집 엔진과 중앙 서버 버전은 1.2.69를 유지합니다. [Windows 삭제 절차](AGENT_LIFECYCLE_GUIDE.md#windows-agent)를 확인하세요.
 
 > 최신 변경: [RSS 보안공지·원격 점검·XLSX·링크 이벤트 적용 안내](OPERATIONS_UPDATE_GUIDE.md), [Windows 운영](OPERATIONS_WINDOWS.md), [Rocky 운영](OPERATIONS_ROCKY.md). 기존 DB/설정을 초기화하지 않고 중앙 서버를 먼저 갱신한다.
 
@@ -602,6 +604,14 @@ kakao_channel_token: "채널토큰"
 ---
 
 ## 13. 업데이트 내역
+
+### v1.2.70 (2026-11-29, Windows Agent 핫픽스)
+
+- 일반 권한으로 `uninstall_agent.bat` 실행 시 UAC 관리자 권한을 자동 요청합니다. 승인 후 별도 창에서 `REMOVE`를 입력해야 삭제합니다.
+- UAC 취소·권한 실패 시 삭제를 진행하지 않으며 종료 코드를 BAT에 전달합니다. 이미 관리자 권한이면 추가 UAC 없이 실행합니다.
+- 한글·공백·작은따옴표가 포함된 배포 경로와 기존 설정·로그 보존 동작을 유지합니다.
+- Windows 설치/삭제 관련 읽기 전용·모의 테스트 16개 통과. 실제 운영 Agent 삭제나 UAC 승인 테스트는 수행하지 않았습니다.
+- Windows 전용 ZIP 선택 빌드(`--kind windows`)를 지원합니다. 중앙 서버/DB/Linux Agent 변경은 없습니다.
 
 ### v1.2.69 (2026-11-29)
 

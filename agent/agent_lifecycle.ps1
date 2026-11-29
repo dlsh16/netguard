@@ -1,4 +1,33 @@
 # Fixed-path lifecycle helpers. Never stop general Python/PowerShell processes.
+function Test-AgentAdministrator {
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    return ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Start-AgentUninstallElevated {
+    param([string]$ScriptPath,[switch]$ConfirmRemoval,[switch]$PurgeData)
+    $arguments=@('-NoProfile','-ExecutionPolicy','Bypass','-File',('"{0}"' -f $ScriptPath),'-Elevated')
+    if ($ConfirmRemoval) { $arguments+='-ConfirmRemoval' }
+    if ($PurgeData) { $arguments+='-PurgeData' }
+    try {
+        # This is an interactive REMOVE confirmation, not a background Agent process.
+        $child=Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs `
+            -ArgumentList $arguments -WindowStyle Normal -Wait -PassThru -ErrorAction Stop
+        return $child.ExitCode
+    } catch {
+        $errorObject=$_.Exception
+        while ($errorObject) {
+            if ($errorObject -is [ComponentModel.Win32Exception] -and $errorObject.NativeErrorCode -eq 1223) {
+                Write-Warning 'Administrator approval cancelled. Agent was not changed.'
+                return 1223
+            }
+            $errorObject=$errorObject.InnerException
+        }
+        Write-Warning ('Administrator request failed. No uninstall performed. '+$_.Exception.Message)
+        return 1
+    }
+}
+
 function New-AgentRemoteSettings {
     param($Existing)
     if ($Existing -and $Existing.token) {
