@@ -137,7 +137,46 @@ sudo bash ./uninstall_agent_linux.sh
 - 취약점 보안공지의 영향 후보는 서버명+IP별 한 줄이며 여러 소프트웨어/버전은 같은 행에 표시한다. 다른 IP는 별도 서버로 남긴다. 후보는 확정 취약 판정이 아니다.
 - `보안 > 취약점` 바로 아래 `소프트웨어 검색`에서 서버명/IP/제품/버전 검색을 계속 사용할 수 있다.
 
-## 검증 범위
+## 대기 만료 진단
+
+2026-11-29 추가: `Agent did not claim within 15 minutes`는 요청 후 15분 동안 해당 Agent가 작업을 가져가지 않아 만료된 것이다. 실행 일시가 `--`이면 중앙 서버에 실행 시작이 기록되지 않은 상태이다. 완료 일시는 점검 완료가 아니라 만료를 기록한 시각이다. 만료 처리는 화면 조회/Agent 요청 시 수행되므로 정확히 15분 시각에 표시되지 않을 수 있다.
+
+CPU/메모리 전송 성공과 원격 점검 연결은 별개다. 현재 코드에서는 원격 점검 인증의 최근 접속이 5분 이내여야 새 작업을 생성하지만 이후 Agent 종료, 연결키 변경, 작업 조회 실패 등으로 만료될 수 있다. 메시지만으로 특정 원인을 확정하지 않는다. 만료 시간을 늘리거나 연결키를 즉시 재발급하지 않는다.
+
+Windows 대상 서버에서 관리자 PowerShell로 아래를 실행한다. 설정 전체 또는 실제 토큰을 출력하지 않는다.
+
+```powershell
+$dir = 'C:\NetGuard-Agent'
+$cfg = Get-Content "$dir\agent_config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+[pscustomobject]@{
+    Hostname = $cfg.hostname
+    Server = $cfg.server_url
+    Interval = $cfg.interval
+    RemoteEnabled = $cfg.remote_checks.enabled
+    TokenLength = ([string]$cfg.remote_checks.token).Length
+    HelperExists = Test-Path "$dir\remote_checks.ps1"
+    PendingResult = Test-Path "$dir\remote_check_pending.json"
+}
+Get-Service NetGuardAgent -ErrorAction SilentlyContinue
+Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction SilentlyContinue
+Get-Content "$dir\agent.log" -Tail 60
+if (Test-Path "$dir\agent_stderr.log") { Get-Content "$dir\agent_stderr.log" -Tail 40 }
+```
+
+`RemoteEnabled=True`, `TokenLength=64`, helper 파일 존재, 서비스 또는 예약 작업 중 하나가 Running인지 확인한다. Python 모드는 `remote_checks.py`도 확인한다. 길이가 64여도 중앙 서버와 같은 키라는 보장은 없다. Windows PowerShell 백그라운드 작업의 오류는 `agent.log` 대신 NSSM의 `agent_stderr.log`에 남을 수 있으며 예약 작업에서는 해당 파일이 없을 수 있다. 원인 확인 전 `remote_check_pending.json`을 삭제하거나 helper를 수동 실행하지 않는다. helper 수동 실행은 단순 연결 테스트가 아니라 실제 작업을 가져와 실행할 수 있다.
+
+중앙 Rocky 서버에서 대상 IP를 실제 값으로 바꾸고 최근 접근 로그를 확인한다:
+
+```bash
+sudo journalctl -u netguard --since '30 minutes ago' --no-pager | grep -E '10\.60\.8\.150|check-jobs|Check requested|Check result'
+sudo -u postgres psql -d netguard -c "SELECT d.id,d.name,host(d.ip_address) AS ip,d.enabled,d.updated_at,a.last_seen AS check_last_seen,(a.device_id IS NOT NULL) AS key_registered FROM devices d LEFT JOIN agent_check_access a ON a.device_id=d.id WHERE d.ip_address='10.60.8.150'::inet;"
+```
+
+`POST /api/agent/check-jobs/poll` 접근 없음은 Agent 실행/설정/helper/통신을 확인한다. 403은 연결키 또는 삭제된 장비 상태, 404는 실제 서버 주소/배포된 API/프록시 경로, 500은 해당 시각의 서버 traceback을 확인한다. 결과 전송(`/result`)만 반복되는 경우 미전송 결과 오류를 먼저 확인한다. 로그 접근 기록이 꺼져 있으면 기록 없음만으로 요청 없음이라고 판단하지 않는다. 토큰 해시나 원본 설정을 공유하지 않는다.
+
+원인 조치 후 Agent 원격 점검 연결을 확인하고 **새 취약점 점검**을 요청한다. 이미 만료된 작업은 자동 재실행되지 않는다. Agent를 삭제한 상태라면 실제 수집/점검이 필요할 때 먼저 재설치해야 한다. 다른 점검이 실행 중이면 무조건 재시작하지 말고 진행 상태부터 확인한다.
+
+## 검증 기록
 
 v1.2.70: Windows 도우미/설치/삭제 테스트 16개 통과. 권한 요청은 모의 실행으로 승인 요청 인자·취소·실패·재요청 방지·종료 코드·특수문자 경로를 확인했다. 개발 PC나 고객 서버에서 실제 Agent를 삭제하거나 UAC를 승인하지 않았다.
 
