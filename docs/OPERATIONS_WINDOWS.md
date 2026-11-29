@@ -15,6 +15,8 @@ Get-Content C:\NetGuard\logs\netguard.log -Tail 100 -Wait
 
 ## Agent
 
+권한 진단: 관리자 권한 없이 설정/로그를 읽어 액세스 거부가 발생하면 이후 공란/TokenLength=0은 무효한 진단 결과이다. 관리자 PowerShell로 [중단 조건이 포함된 진단 블록](AGENT_LIFECYCLE_GUIDE.md#대기-만료-진단)을 실행한다. 서비스/작업 조회 오류를 숨기지 말고 확인하며 일반 사용자에게 설정 파일 접근 권한을 부여하지 않는다.
+
 v1.2.71 설정 오류: `ConvertFrom-Json` 실패 시 설정 파일을 삭제하거나 부분 remote_checks JSON으로 덮어쓰지 않는다. 새 패키지의 `manage_agent_config.ps1`로 백업 목록을 확인하고 동일 서버의 전체 설정을 복원한다. 연결키 변경은 `-SetRemoteKey` 숨김 입력을 사용한다. [상세 복구 절차](AGENT_LIFECYCLE_GUIDE.md#잘못된-json-설정-복구). 중앙 서버 재시작은 필요 없다.
 
 v1.2.70 삭제 도구: `uninstall_agent.bat` 일반 실행 > UAC 승인 > 관리자 창에서 `REMOVE` 입력. 승인 취소 시 Agent는 그대로 유지한다. v1.2.69의 관리자 권한 오류는 BAT 우클릭 > 관리자 권한으로 실행으로도 해결된다. 새 ZIP의 `agent` 폴더에서 직접 삭제할 수 있으므로 재설치는 불필요하다. 기본 삭제는 설정/로그를 보관한다. [상세 절차](AGENT_LIFECYCLE_GUIDE.md#windows-agent). 이번 핫픽스에 중앙 서버 재시작이나 DB 작업은 필요 없다.

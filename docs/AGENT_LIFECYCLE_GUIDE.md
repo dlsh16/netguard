@@ -147,22 +147,43 @@ CPU/메모리 전송 성공과 원격 점검 연결은 별개다. 현재 코드�
 
 Windows 대상 서버에서 관리자 PowerShell로 아래를 실행한다. 설정 전체 또는 실제 토큰을 출력하지 않는다.
 
+`액세스가 거부되었습니다`가 나오면 먼저 시작 메뉴의 Windows PowerShell을 우클릭 > 관리자 권한으로 실행하고 UAC를 승인한다. 일반 사용자 계정은 관리자 자격 증명이 필요하다. 파일 읽기 실패 후 나타난 공란 또는 TokenLength=0은 실제 설정 값으로 판단하지 않는다. `-ErrorAction SilentlyContinue`로 숨긴 서비스/작업 조회의 빈 결과도 미설치 증거가 아니다. 파일은 SYSTEM/Administrators로 보호하므로 Everyone/Users에 읽기·쓰기 권한을 추가하지 않는다.
+
 ```powershell
-$dir = 'C:\NetGuard-Agent'
-$cfg = Get-Content "$dir\agent_config.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-[pscustomobject]@{
-    Hostname = $cfg.hostname
-    Server = $cfg.server_url
-    Interval = $cfg.interval
-    RemoteEnabled = $cfg.remote_checks.enabled
-    TokenLength = ([string]$cfg.remote_checks.token).Length
-    HelperExists = Test-Path "$dir\remote_checks.ps1"
-    PendingResult = Test-Path "$dir\remote_check_pending.json"
+& {
+    $ErrorActionPreference = 'Stop'
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]$identity
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw '관리자 권한으로 PowerShell을 다시 실행하세요. 진단을 중단합니다.'
+    }
+    $dir = 'C:\NetGuard-Agent'
+    try { $raw = Get-Content "$dir\agent_config.json" -Raw -Encoding UTF8 -ErrorAction Stop }
+    catch { throw '설정 파일 읽기 실패. 파일 존재 여부와 관리자 ACL을 확인하세요.' }
+    try { $cfg = ConvertFrom-Json -InputObject $raw -ErrorAction Stop }
+    catch { throw '설정 JSON 구문 오류. 원문을 공유하지 말고 설정 복구 절차를 따르세요.' }
+    [pscustomobject]@{
+        Hostname = $cfg.hostname
+        Server = $cfg.server_url
+        Interval = $cfg.interval
+        RemoteEnabled = $cfg.remote_checks.enabled
+        TokenLength = ([string]$cfg.remote_checks.token).Length
+        HelperExists = Test-Path "$dir\remote_checks.ps1"
+        PendingResult = Test-Path "$dir\remote_check_pending.json"
+    }
+    Get-Service NetGuardAgent -ErrorAction Continue
+    Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction Continue
+    Get-Content "$dir\agent.log" -Tail 60 -ErrorAction Continue
+    if (Test-Path "$dir\agent_stderr.log") { Get-Content "$dir\agent_stderr.log" -Tail 40 }
 }
-Get-Service NetGuardAgent -ErrorAction SilentlyContinue
-Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction SilentlyContinue
-Get-Content "$dir\agent.log" -Tail 60
-if (Test-Path "$dir\agent_stderr.log") { Get-Content "$dir\agent_stderr.log" -Tail 40 }
+```
+
+조회 명령은 서비스/예약 작업 중 등록되지 않은 한쪽에서 찾을 수 없다는 오류가 발생할 수 있다. 양쪽 오류와 실제 실행 상태를 함께 확인한다. 관리자 여부가 True인데도 설정/로그 액세스가 거부되면 아래 읽기 전용 ACL 출력으로 원인을 확인하며, 소유권/권한을 무조건 재설정하지 않는다:
+
+```powershell
+icacls.exe 'C:\NetGuard-Agent'
+icacls.exe 'C:\NetGuard-Agent\agent_config.json'
+icacls.exe 'C:\NetGuard-Agent\agent.log'
 ```
 
 `RemoteEnabled=True`, `TokenLength=64`, helper 파일 존재, 서비스 또는 예약 작업 중 하나가 Running인지 확인한다. Python 모드는 `remote_checks.py`도 확인한다. 길이가 64여도 중앙 서버와 같은 키라는 보장은 없다. Windows PowerShell 백그라운드 작업의 오류는 `agent.log` 대신 NSSM의 `agent_stderr.log`에 남을 수 있으며 예약 작업에서는 해당 파일이 없을 수 있다. 원인 확인 전 `remote_check_pending.json`을 삭제하거나 helper를 수동 실행하지 않는다. helper 수동 실행은 단순 연결 테스트가 아니라 실제 작업을 가져와 실행할 수 있다.
