@@ -1,8 +1,10 @@
 ﻿# NetGuard SNMP 통합 모니터링 대시보드 - 설치 및 운영 가이드
 
-> v1.2.69 / 2026-11-29 최신 안내: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md). 중앙 서버를 먼저 갱신합니다. 기존 업로드 보고서는 첫 기동 시 영구 삭제되므로 DB와 보고서 저장소를 먼저 백업하세요. 아래 이전 버전의 수동 연결키·업로드 안내보다 최신 가이드가 우선합니다.
+> 이전 버전 v1.2.69 미적용 서버: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md)도 확인하세요. 이전 수동 업로드 보고서 정리 작업이 최초 적용될 수 있으므로 DB와 보고서 저장소를 먼저 백업하세요. 현재 업데이트 절차는 아래 v1.2.74 안내를 따릅니다.
 
-> 배포 버전: 1.2.73 (Agent IP 검증·점검 PDF) | 최종 업데이트: 2026-11-30
+> 배포 버전: 1.2.74 (점검 HTML·RSS 보안 업데이트 권고) | 최종 업데이트: 2026-11-30
+
+> **현재 적용 안내:** [v1.2.74 설치·운영](HTML_RSS_UPDATE_v1.2.74.md). 점검 다운로드는 PDF 대신 HTML입니다. ReportLab 추가 설치가 필요 없고 Agent는 1.2.73을 그대로 사용합니다. 로컬 NVD 화면/실행을 종료하고 RSS 기본 5분 동기화로 변경했습니다. 기존 `advisory_sync_enabled: false`는 보존하므로 승인된 외부 접속 환경에서 화면의 자동 동기화를 켜고 저장하세요. 상단 CVE 숫자를 제거하고 메뉴명을 `보안 업데이트 권고`, `점검`으로 변경했습니다. 아래 이전 버전 안내보다 이 절차가 우선합니다.
 
 > v1.2.73: [Agent 관리 IP 교정·점검 PDF 설치/운영](IP_PDF_UPDATE_v1.2.73.md). 중앙 서버에 ReportLab 오프라인 의존성과 포함 글꼴을 설치하고 소스/Agent를 갱신합니다. APIPA 등록 차단, 동일 ID 이력 유지, PDF 다운로드를 추가했습니다. [Impeccable 전면 검토 결과](DESIGN_AUDIT_v1.2.73.md)는 전체 테마 변경과 구분합니다. 실제 운영 IP·수신값은 가이드의 조회 절차로 확인해야 합니다.
 
@@ -24,10 +26,11 @@
 |--------|--------|
 | **Windows** Server 2019/2022, Windows 10/11 | [INSTALL_WINDOWS.md](INSTALL_WINDOWS.md) |
 | **Rocky Linux** 8.x / 9.x | [INSTALL_ROCKY.md](INSTALL_ROCKY.md) |
-| **CVE/NVD 운영** | [CVE_NVD_UPDATE_GUIDE.md](CVE_NVD_UPDATE_GUIDE.md) |
-| **로컬 NVD 갱신 / 폐쇄망 반입** | [NVD_LOCAL_UPDATE.md](NVD_LOCAL_UPDATE.md) |
-| **NVD 반영 후 첫 접속 지연 개선** | [NVD_PERFORMANCE_GUIDE.md](NVD_PERFORMANCE_GUIDE.md) |
-| **취약점 검색 / 패치 적용** | [VULNERABILITY_SEARCH_GUIDE.md](VULNERABILITY_SEARCH_GUIDE.md) |
+| **현재 RSS 보안 업데이트 권고 / 점검 HTML** | [HTML_RSS_UPDATE_v1.2.74.md](HTML_RSS_UPDATE_v1.2.74.md) |
+| **구버전 참고: CVE/NVD 운영** | [CVE_NVD_UPDATE_GUIDE.md](CVE_NVD_UPDATE_GUIDE.md) |
+| **구버전 참고: 로컬 NVD 갱신 / 폐쇄망 반입** | [NVD_LOCAL_UPDATE.md](NVD_LOCAL_UPDATE.md) |
+| **구버전 참고: NVD 첫 접속 지연 개선** | [NVD_PERFORMANCE_GUIDE.md](NVD_PERFORMANCE_GUIDE.md) |
+| **구버전 참고: 취약점 검색 / 패치 적용** | [VULNERABILITY_SEARCH_GUIDE.md](VULNERABILITY_SEARCH_GUIDE.md) |
 | **점검/취약점 에이전트** | [SECURITY_CHECK_AGENT_USAGE.md](SECURITY_CHECK_AGENT_USAGE.md) |
 | **소프트웨어 검색 / 서버·에이전트 갱신** | [SOFTWARE_INVENTORY_GUIDE.md](SOFTWARE_INVENTORY_GUIDE.md) |
 | **Windows Agent 설치 오류 / 구형 런타임 점검** | [WINDOWS_AGENT_COMPATIBILITY.md](WINDOWS_AGENT_COMPATIBILITY.md) |
@@ -73,9 +76,9 @@ NetGuard는 Zabbix/Grafana를 단일 대시보드로 통합한 SNMP 기반 인�
 - **카카오톡**: KakaoTalk REST API (오프라인 환경에서 비활성화 가능)
 
 ### 보안 기능
-- CVE/CWE/CVSS 취약점 모니터링 (오프라인 NVD 캐시 기반)
-- 영향받는 장비 자동 매핑
-- 서버 점검/취약점 스크립트 결과 저장 및 원본 파일 보관
+- 보안 업데이트 권고 RSS 주기 동기화, 폐쇄망 XML 반입
+- 설치 소프트웨어/OS 기반 영향 후보 서버 표시 (취약 버전은 별도 확인)
+- Agent 원격 취약점/정기 점검, 실행 이력 및 독립 HTML 다운로드
 - 이상탐지: Z-score 기반 급증 탐지, 알려진 공격 패턴 탐지
 
 ---
@@ -91,15 +94,15 @@ NetGuard는 Zabbix/Grafana를 단일 대시보드로 통합한 SNMP 기반 인�
 ┌───────────────────────▼─────────────────────────────────┐
 │                  FastAPI Backend (Python)                 │
 │  ┌─────────────┐ ┌─────────────┐ ┌───────────────────┐  │
-│  │SNMP Collector│ │Alert Manager│ │   CVE Checker     │  │
-│  │(pysnmp)     │ │(Email/Kakao)│ │(NVD 로컬 캐시)    │  │
+│  │SNMP Collector│ │Alert Manager│ │ Advisory Provider │  │
+│  │(pysnmp)     │ │(Email/Kakao)│ │(KISA RSS)         │  │
 │  └──────┬──────┘ └─────────────┘ └───────────────────┘  │
 └─────────┼───────────────────────────────────────────────┘
           │ asyncpg
 ┌─────────▼───────────────────────────────────────────────┐
 │              TimescaleDB (PostgreSQL + 확장)              │
 │  metrics (hypertable) | devices | events | thresholds    │
-│  vulnerabilities | device_vulnerabilities                │
+│  security_advisories | check_runs | software_inventory   │
 └─────────────────────────────────────────────────────────┘
 
 [수집 대상]
@@ -220,7 +223,6 @@ WorkingDirectory=/opt/netguard/backend
 Environment=PYTHONPATH=/opt/netguard/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=NETGUARD_LOG_DIR=/opt/netguard/logs
-Environment=NETGUARD_NVD_CACHE_DIR=/opt/netguard/data/nvd_cache
 ExecStart=/opt/netguard/venv/bin/uvicorn app:app \
     --host 0.0.0.0 --port 8000 --workers 1
 Restart=on-failure
@@ -436,6 +438,8 @@ snmp-server host 10.60.8.187 public
 
 ## 9. CVE 취약점 DB 오프라인 사용
 
+> **v1.2.73 이하 구버전 참고용입니다. v1.2.74 신규 설치/업데이트에서는 아래 NVD 다운로드·예약 작업을 실행하지 않습니다.** 현재 방식은 [RSS 동기화·폐쇄망 XML 반입](HTML_RSS_UPDATE_v1.2.74.md#rss-실제-동작과-네트워크)입니다. 이미 등록한 NVD 작업은 해당 가이드에 따라 중지하고 캐시는 롤백용으로 보존합니다.
+
 ### 9.1 오프라인 반입용 NVD 파일 생성
 
 ```bash
@@ -603,13 +607,24 @@ kakao_channel_token: "채널토큰"
 | 서버 모니터링 | CPU/MEM/Disk 바 차트, 클릭 시 상세(디스크/파티션 용량, 프로세스 목록) |
 | 스위치 모니터링 | 포트맵 시각화, 포트별 트래픽/에러 테이블 |
 | 항온항습/UPS | 반원형 게이지, 24시간 추이 차트 |
-| CVE 취약점 | CVSS 분포 차트, 장비별 취약점 목록, 패치 상태 |
+| 보안 업데이트 권고 | RSS 자동/수동 동기화, 공지 검색, 영향 후보 서버 |
+| 점검 | 원격 취약점/정기 점검, 실행 날짜 조회, 결과 HTML 다운로드 |
 | 이벤트 로그 | 심각도/날짜 필터, 확인/해결 처리 |
 | 임계값 설정 | 슬라이더로 경고/위험 값 조정, 이상탐지 기준 설정 |
 
 ---
 
 ## 13. 업데이트 내역
+
+### v1.2.74 (2026-11-30, 점검 HTML 및 RSS 전환)
+
+- `backend/security/check_export.py`, `api/check_export_routes.py`, `assets/check_report/*`: 첨부 형식에 맞춘 독립 HTML 보고서, 검색·결과 필터·인쇄, 원본 결과/스냅샷 우선, 데이터 HTML 이스케이프 및 CSP.
+- `backend/security/advisories.py`, `api/advisory_routes.py`, `config.py`: 기본 5분 RSS 자동 동기화, 관리자 주기/활성 설정 저장 및 즉시 적용. 명시적 폐쇄망 설정·환경변수 우선 유지.
+- `backend/app.py`, `api/routes.py`: 로컬 NVD 로딩 종료, 기존 NVD/PDF API는 410 전환 안내. 기존 캐시/이력 파일은 삭제하지 않음.
+- `frontend/index.html`, `js/dashboard.js`, `js/operations.js`, `css/style.css`, `css/operations.css`: RSS 전용 화면, HTML 다운로드, 상단 CVE 카드/메뉴 배지 제거, 4개 요약 반응형 재배치, 메뉴명 변경.
+- `scripts/install_rocky.sh`, `scripts/install_windows.ps1`: 신규 설치의 NVD 캐시 준비 안내를 RSS로 교체. 중앙 서버만 갱신, Agent 1.2.73 유지.
+- `requirements.txt`: ReportLab 의존성 제거. 이미 설치된 라이브러리/글꼴은 강제 삭제하지 않음. 설치·운영 문서는 [v1.2.74 가이드](HTML_RSS_UPDATE_v1.2.74.md).
+- 검증: 회귀 테스트 165개 중 154개 통과, Linux 컨테이너 전용 11개 제외. Playwright에서 RSS 저장/권한/모바일, 대시보드 4개 요약, 실제 HTML 다운로드와 오프라인 55개 항목 검색/필터/인쇄를 확인함. 운영 서버 배포는 미실시.
 
 ### v1.2.73 (2026-11-30, Agent 관리 IP 및 서버 점검 PDF)
 

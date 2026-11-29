@@ -22,11 +22,10 @@ from api.routes import router as api_router
 from api.software_routes import router as software_router
 from api.advisory_routes import router as advisory_router
 from api.check_job_routes import router as check_job_router
-from api.check_pdf_routes import router as check_pdf_router
+from api.check_export_routes import router as check_export_router
 from api.asset_routes import router as asset_router
 from api.agent_routes import get_agent_live_ips, get_agent_live_results, router as agent_router
 from alerts.alert_manager import AlertManager
-from security.cve_checker import CVEChecker
 from database import get_db_pool, close_db_pool, init_db
 from event_utils import save_event_once
 
@@ -45,7 +44,7 @@ logger = logging.getLogger('netguard')
 
 app = FastAPI(
     title="NetGuard SNMP Dashboard API",
-    version="1.2.73",
+    version="1.2.74",
     docs_url="/api/docs",
     redoc_url=None
 )
@@ -93,14 +92,13 @@ app.include_router(agent_router)
 app.include_router(software_router)
 app.include_router(advisory_router)
 app.include_router(check_job_router)
-app.include_router(check_pdf_router)
+app.include_router(check_export_router)
 app.include_router(asset_router)
 
 # Global services
 snmp_collector: Optional[SNMPCollector] = None
 env_collector: Optional[EnvCollector] = None
 alert_manager: Optional[AlertManager] = None
-cve_checker: Optional[CVEChecker] = None
 
 # WebSocket connection manager
 class ConnectionManager:
@@ -137,11 +135,10 @@ async def startup():
 
     await init_db()
 
-    global snmp_collector, env_collector, alert_manager, cve_checker
+    global snmp_collector, env_collector, alert_manager
     snmp_collector = SNMPCollector()
     env_collector = EnvCollector()
     alert_manager = AlertManager()
-    cve_checker = CVEChecker()
 
     asyncio.create_task(collection_loop())
     from security.advisories import advisory_loop

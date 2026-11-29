@@ -3,6 +3,8 @@
 
 # Windows 설치 및 운영 메뉴얼
 
+> **현재 v1.2.74 / 2026-11-30:** [HTML 보고서·RSS 전환 설치](HTML_RSS_UPDATE_v1.2.74.md)가 아래 PDF/NVD 안내보다 우선합니다. 기존 중앙 서버의 backend/frontend를 갱신하고 재시작합니다. ReportLab 신규 설치·Agent 갱신·DB 초기화는 필요 없습니다. RSS는 기본 5분, 기존 false 설정은 보존하며 환경에 따라 관리자 화면에서 변경합니다.
+
 > v1.2.73 / 2026-11-30: [IP/PDF 설치 및 업데이트](IP_PDF_UPDATE_v1.2.73.md)를 우선 적용합니다. Windows 중앙 서버의 실제 Python 버전에 맞춘 `reportlab==4.4.9` wheel과 전이 의존성을 반입하고 포함 한글 글꼴을 배포합니다. 기존 config/data/DB를 초기화하지 않습니다. Agent 갱신에는 PDF 의존성이 필요 없습니다.
 
 > 2026-11-27 / v1.2.68: [RSS·원격 점검·XLSX·링크 감지 설치](OPERATIONS_UPDATE_GUIDE.md) 및 [Windows 운영 메뉴얼](OPERATIONS_WINDOWS.md)을 먼저 따른다. 중앙 서버부터 갱신하며 기존 DB/설정을 초기화하지 않는다. 아래 항목은 이전 버전 이력이다.
@@ -858,6 +860,8 @@ else:
 ---
 
 ## 11. CVE 취약점 DB 오프라인 구성
+
+> **아래는 v1.2.73 이하 구버전 전용입니다. v1.2.74에서는 실행하지 않습니다.** 현재 신규 설치/업데이트는 [RSS 자동 동기화·폐쇄망 XML 반입](HTML_RSS_UPDATE_v1.2.74.md)을 사용합니다. NVD 예약 작업을 새로 등록하지 마세요.
 
 ### 11.1 인터넷 환경 PC에서 오프라인 반입용 NVD 피드 다운로드
 

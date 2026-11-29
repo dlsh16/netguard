@@ -3,9 +3,10 @@ const { chromium } = require('playwright');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const {pathToFileURL} = require('node:url');
 const base = process.argv[2] || 'http://127.0.0.1:8774';
 if (!['127.0.0.1','localhost'].includes(new URL(base).hostname)) throw new Error('Loopback preview only');
-const out = path.resolve('data/ui-audit-1.2.73');
+const out = path.resolve('data/ui-audit-1.2.74');
 fs.mkdirSync(out,{recursive:true});
 const screens = ['dashboard','servers','switches','environment','security','processes','security-checks','events','thresholds','alerts','devices','users','changelog'];
 (async()=>{
@@ -20,7 +21,7 @@ const screens = ['dashboard','servers','switches','environment','security','proc
         if(u.pathname==='/api/software')data={items:[{device_id:1,server_name:'서버 A',ip_address:'192.0.2.1',software_name:'PHP',software_version:'8.2.1',installations:[],last_seen:new Date().toISOString()}],page:1,pages:1,total:1,servers:1,products:1};
         if(u.pathname==='/api/software/coverage')data={reported:2,total:3,attention:1,items:[]};
         if(u.pathname==='/api/users')data=[{id:1,username:'preview-admin',full_name:'미리보기 관리자',role:'admin',email:'preview@example.invalid',is_active:true}];
-        if(u.pathname==='/api/changelog')data=[{id:1,version:'1.2.73',title:'로컬 미리보기',changes:'IP 검증 / 점검 PDF',date:'2026-11-29'}];
+        if(u.pathname==='/api/changelog')data=[{id:1,version:'1.2.74',title:'로컬 미리보기',changes:'RSS / 점검 HTML',date:'2026-11-30'}];
         if(u.pathname==='/api/alert-config')data={smtp_host:'smtp.example.invalid',smtp_port:25,smtp_from:'preview@example.invalid',alert_emails:[],smtp_starttls:false,alert_notify_critical:true};
         if(/^\/api\/metrics\/\d+$/.test(u.pathname))data=Array.from({length:24},(_,i)=>({time:new Date(Date.now()-(23-i)*900000).toISOString(),avg:20+i%8*3}));
         if(data!==undefined)return route.fulfill({json:data});
@@ -38,23 +39,23 @@ const screens = ['dashboard','servers','switches','environment','security','proc
         await page.evaluate(s=>navigateTo(s),screen);
         await page.waitForTimeout(450);
         if(screen==='security-checks'){
-          await page.waitForSelector('#ops-check-jobs [data-pdf]');
+          await page.waitForSelector('#ops-check-jobs [data-html]');
           const invalid=page.locator('#ops-check-servers tr').filter({hasText:'169.254.200.184'});
           assert.match(await invalid.innerText(),/관리 IP 확인 필요/);
           assert.equal(await invalid.locator('[data-check]').first().isDisabled(),true);
           if(viewport.width===1440){
             const downloadEvent=page.waitForEvent('download');
-            await page.locator('#ops-check-jobs [data-pdf]').first().click();
-            const download=await downloadEvent;await download.saveAs(path.join(out,'download-check.pdf'));
-            assert.ok(fs.readFileSync(path.join(out,'download-check.pdf')).subarray(0,5).equals(Buffer.from('%PDF-')));
+            await page.locator('#ops-check-jobs [data-html]').first().click();
+            const download=await downloadEvent;await download.saveAs(path.join(out,'download-check.html'));
+            assert.ok(fs.readFileSync(path.join(out,'download-check.html'),'utf8').startsWith('<!DOCTYPE html>'));
             await page.locator('#ops-check-jobs [data-run]').first().click();
-            await page.waitForSelector('#ops-check-pdf:not([hidden])');
-            await page.route('**/api/security/checks/runs/*/pdf',r=>r.fulfill({status:429,json:{detail:'다른 PDF를 생성 중입니다. 잠시 후 다시 시도하세요.'}}));
-            await page.locator('#ops-check-pdf').click();
-            await page.waitForFunction(()=>document.getElementById('ops-pdf-status').textContent.includes('다른 PDF'));
-            assert.equal(await page.locator('#ops-check-pdf').isDisabled(),false);
-            await page.unroute('**/api/security/checks/runs/*/pdf');
-            await page.evaluate(()=>{document.getElementById('ops-check-error').hidden=true;document.getElementById('ops-pdf-status').textContent='';document.querySelector('.page-container').scrollTop=0;});
+            await page.waitForSelector('#ops-check-html:not([hidden])');
+            await page.route('**/api/security/checks/runs/*/html',r=>r.fulfill({status:429,json:{detail:'다른 보고서를 생성 중입니다. 잠시 후 다시 시도하세요.'}}));
+            await page.locator('#ops-check-html').click();
+            await page.waitForFunction(()=>document.getElementById('ops-html-status').textContent.includes('다른 보고서'));
+            assert.equal(await page.locator('#ops-check-html').isDisabled(),false);
+            await page.unroute('**/api/security/checks/runs/*/html');
+            await page.evaluate(()=>{document.getElementById('ops-check-error').hidden=true;document.getElementById('ops-html-status').textContent='';document.querySelector('.page-container').scrollTop=0;});
           }
         }
         evidence.push(await page.evaluate(({screen,width})=>{
@@ -71,10 +72,43 @@ const screens = ['dashboard','servers','switches','environment','security','proc
     const op=await browser.newPage({viewport:{width:1440,height:1000}});
     await op.goto(base+'/?role=operator');
     await op.evaluate(()=>navigateTo('security-checks'));
-    await op.waitForSelector('#ops-check-jobs [data-pdf]');
+    await op.waitForSelector('#ops-check-jobs [data-html]');
     assert.equal(await op.locator('#ops-check-servers [data-check]').count(),0);
     assert.equal(await op.locator('[data-page="devices"]').isVisible(),false);
+    const opDownload=op.waitForEvent('download');
+    await op.locator('[data-html]').first().click();await opDownload;
     await op.close();
+    const report=await browser.newPage({viewport:{width:1440,height:1000}});
+    const external=[];
+    report.on('pageerror',e=>errors.push(e.message));
+    await report.route('**/*',route=>{
+      if(!route.request().url().startsWith('file:')){external.push(route.request().url());return route.abort();}
+      return route.continue();
+    });
+    const reportFile=process.argv[3]||'E:/SNMP/output/html/NetGuard-maintenance-v1.2.74.html';
+    await report.goto(pathToFileURL(path.resolve(reportFile)).href);
+    assert.equal(await report.locator('#mainTable tbody tr').count(),55);
+    await report.screenshot({path:path.join(out,'report-desktop.png')});
+    await report.locator('#status-filter').selectOption('normal');
+    await report.waitForFunction(()=>document.getElementById('result-count').textContent==='23 / 55건');
+    assert.equal(await report.locator('#mainTable tbody tr:visible').count(),23);
+    await report.emulateMedia({media:'print'});
+    assert.equal(await report.locator('#mainTable tbody tr:visible').count(),55);
+    await report.emulateMedia({media:'screen'});
+    await report.locator('#status-filter').selectOption('critical');
+    assert.equal(await report.locator('#mainTable tbody tr:visible').count(),7);
+    await report.locator('#report-search').fill('no-such-item');
+    await report.locator('#no-results').waitFor();
+    await report.locator('button[type=reset]').click();
+    await report.waitForFunction(()=>document.getElementById('result-count').textContent==='55 / 55건');
+    await report.locator('#detail-title').evaluate(el=>el.scrollIntoView({block:'start'}));
+    await report.screenshot({path:path.join(out,'report-details.png')});
+    await report.setViewportSize({width:390,height:844});
+    await report.evaluate(()=>scrollTo(0,0));
+    assert.equal(await report.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+    await report.screenshot({path:path.join(out,'report-mobile.png')});
+    assert.deepEqual(external,[]);
+    await report.close();
     const login=await browser.newPage({viewport:{width:390,height:844}});
     await login.route('**/login',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:fs.readFileSync(path.resolve('frontend/login.html'))}));
     await login.goto(base+'/login');

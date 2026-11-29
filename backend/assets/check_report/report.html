@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-$script_hash'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>$title</title>
+<style>$css</style>
+</head>
+<body>
+<main>
+  <header class="report-header"><div class="title-row"><h1>$title</h1><button id="print-report" type="button" aria-label="보고서 인쇄" title="보고서 인쇄">인쇄</button></div><dl class="info-grid">$metadata</dl></header>
+  <section class="summary" aria-label="점검 결과 요약"><div class="score"><strong>$ratio<span>%</span></strong><span>정상 비율</span><span>전체 $total건</span></div><div class="stats">$summary</div></section>
+  <p class="source-note">$note</p>
+  <section aria-labelledby="category-title"><h2 id="category-title">분류별 점검 결과</h2><div class="table-scroll" tabindex="0" role="region" aria-label="분류별 점검 결과 표"><table><thead><tr><th scope="col">분류</th><th scope="col">전체</th><th scope="col">정상</th><th scope="col">주의</th><th scope="col">경고 / 취약</th><th scope="col">확인필요</th><th scope="col">해당없음</th><th scope="col">정상률</th></tr></thead><tbody>$groups</tbody></table></div></section>
+  <section aria-labelledby="action-title"><h2 id="action-title">조치 필요 항목 <span>$action_count건</span></h2><ul class="issues">$actions</ul></section>
+  <section aria-labelledby="detail-title"><h2 id="detail-title">전체 상세 결과 <span>$total건</span></h2>
+    <form id="report-filters"><label for="status-filter">결과</label><select id="status-filter"><option value="all">전체</option><option value="normal">정상</option><option value="warning">주의</option><option value="critical">경고 / 취약</option><option value="manual">확인필요</option><option value="na">해당없음</option></select><label for="report-search">검색</label><input id="report-search" type="search" placeholder="항목명, 분류, 상세 내용" maxlength="200"><button type="reset">초기화</button><output id="result-count" aria-live="polite">$total / $total건</output></form>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="점검 상세 결과 표"><table id="mainTable"><thead><tr><th scope="col">항목ID</th><th scope="col">분류</th><th scope="col">점검항목</th><th scope="col">판단기준</th><th scope="col">점검결과</th><th scope="col">상세내용</th><th scope="col">조치권고사항</th></tr></thead><tbody>$details</tbody></table></div><p id="no-results" hidden>검색 조건에 일치하는 항목이 없습니다.</p>
+  </section>
+  <footer>NetGuard · 점검 이력 #$run_id · 시간대 KST (UTC+09:00)</footer>
+</main>
+<script>$script</script>
+</body>
+</html>

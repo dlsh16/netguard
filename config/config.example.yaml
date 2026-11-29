@@ -45,10 +45,6 @@ env_humidity_oid: ""
 env_temp_scale: 1.0
 env_humidity_scale: 1.0
 
-# CVE / NVD
-nvd_cache_dir: data/nvd_cache
-cve_check_interval: 3600
-
 # Default thresholds
 cpu_warn: 80.0
 cpu_crit: 95.0
@@ -66,7 +62,8 @@ ups_batt_crit: 15.0
 # Anomaly detection
 anomaly_zscore_threshold: 3.0
 anomaly_window_minutes: 60
-# Security advisories: enable only with approved internet egress.
-advisory_sync_enabled: false
-advisory_sync_interval: 900
+# Security advisory RSS: HTTPS egress to www.boho.or.kr is required.
+# Set false for an isolated network and import RSS XML through the UI.
+advisory_sync_enabled: true
+advisory_sync_interval: 300
 advisory_provider: kisa-rss

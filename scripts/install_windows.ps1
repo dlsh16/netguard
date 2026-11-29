@@ -275,7 +275,7 @@ if ((Test-Path $PkgDir) -and (Test-Path $reqFile)) {
 Write-Step "애플리케이션 디렉토리 구성"
 
 New-Item -ItemType Directory -Path "$InstallDir\logs"       -Force | Out-Null
-New-Item -ItemType Directory -Path "$InstallDir\data\nvd_cache" -Force | Out-Null
+New-Item -ItemType Directory -Path "$InstallDir\data" -Force | Out-Null
 New-Item -ItemType Directory -Path "$InstallDir\config"     -Force | Out-Null
 
 # 소스 파일이 아직 설치 경로에 없으면 복사
@@ -537,7 +537,7 @@ Write-Host ""
 Write-Host "다음 단계:" -ForegroundColor Yellow
 Write-Host "  1. 브라우저에서 대시보드 접속 및 비밀번호 변경"
 Write-Host "  2. 대시보드 → 장비 관리 → SNMP 장비 등록"
-Write-Host "  3. NVD CVE 캐시 복사: $InstallDir\data\nvd_cache\"
+Write-Host "  3. 보안 업데이트 권고: RSS 자동 동기화 확인 (폐쇄망은 끄고 RSS XML 반입)"
 Write-Host "  4. config.yaml 이메일/SMTP 설정 확인"
 Write-Host ""
 

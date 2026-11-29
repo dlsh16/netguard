@@ -15,6 +15,11 @@ RSS_URL = 'https://www.boho.or.kr/kr/rss.do?bbsId=B0000133'
 MAX_FEED = 5 * 1024 * 1024
 logger = logging.getLogger('netguard.advisories')
 sync_lock = asyncio.Lock()
+sync_changed = asyncio.Event()
+
+
+def sync_interval(settings):
+    return max(300, min(86400, int(settings.ADVISORY_SYNC_INTERVAL)))
 
 
 class PlainText(HTMLParser):
@@ -125,12 +130,18 @@ async def sync_advisories(pool, provider='kisa-rss'):
 
 async def advisory_loop(pool, settings):
     while True:
+        sync_changed.clear()
         if settings.ADVISORY_SYNC_ENABLED:
             try:
                 await sync_advisories(pool, settings.ADVISORY_PROVIDER)
             except Exception:
                 pass
-        await asyncio.sleep(max(300, settings.ADVISORY_SYNC_INTERVAL))
+        waiter = asyncio.create_task(sync_changed.wait())
+        try:
+            await asyncio.wait({waiter}, timeout=sync_interval(settings))
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
 
 
 FAMILIES = {

@@ -268,7 +268,7 @@ else
 fi
 
 # 디렉토리 생성
-mkdir -p "$INSTALL_DIR"/{logs,data/nvd_cache,config}
+mkdir -p "$INSTALL_DIR"/{logs,data,config}
 chown -R netguard:netguard "$INSTALL_DIR"
 
 # 소스 파일 복사 (이미 있으면 스킵)
@@ -415,7 +415,9 @@ db_port: 5432
 db_user: netguard
 db_password: "${DB_PASS}"
 db_name: netguard
-nvd_cache_dir: /opt/netguard/data/nvd_cache
+advisory_sync_enabled: true
+advisory_sync_interval: 300
+advisory_provider: kisa-rss
 
 # ===== SNMP =====
 snmp_community: ${SNMP_COMMUNITY}
@@ -497,7 +499,6 @@ WorkingDirectory=${INSTALL_DIR}/backend
 Environment=PYTHONPATH=${INSTALL_DIR}/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=NETGUARD_LOG_DIR=${INSTALL_DIR}/logs
-Environment=NETGUARD_NVD_CACHE_DIR=${INSTALL_DIR}/data/nvd_cache
 ExecStart=${INSTALL_DIR}/venv/bin/uvicorn app:app \\
     --host 0.0.0.0 \\
     --port 8000 \\
@@ -626,6 +627,6 @@ echo ""
 echo -e "${YELLOW}다음 단계:${NC}"
 echo "  1. 브라우저에서 대시보드 접속 및 비밀번호 변경"
 echo "  2. 대시보드 → 장비 관리 → SNMP 장비 등록"
-echo "  3. NVD CVE 캐시 복사: /opt/netguard/data/nvd_cache/"
+echo "  3. 보안 업데이트 권고: RSS 자동 동기화 확인 (폐쇄망은 끄고 RSS XML 반입)"
 echo "  4. config.yaml 이메일/SMTP 설정 확인"
 echo ""

@@ -39,13 +39,11 @@ let chartInstances = {};
 let editingDeviceId = null;
 let alertConfigLoaded = false;
 let ws = null;
-let cveLoadPromise = null;
 
 const state = {
   devices: [],
   live:    {},    // live results indexed by name, ip:<address>, and id:<device_id>
   events:  [],
-  cves:    { total: 0, counts: {}, items: [], _loaded: false },
   checkResults: { summary: {}, latest_runs: [], item_summary: [], server_summary: [], _loaded: false },
   summary: { devices: 0, active_events: 0, critical_events: 0 }
 };
@@ -96,8 +94,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   await loadAll();
   connectWebSocket();
   renderPage(currentPage);
-  // Keep NVD indexing off the dashboard's initial render path.
-  loadCVEs();
 
   loadThresholds();
   setInterval(() => loadAll().then(() => renderPage(currentPage)), 60000);
@@ -128,23 +124,6 @@ async function loadLatestMetrics() {
   } catch (e) {
     console.error('Latest metrics load failed:', e);
   }
-}
-
-function loadCVEs() {
-  if (cveLoadPromise) return cveLoadPromise;
-  cveLoadPromise = (async () => {
-    try {
-      const data = await api('/security/cves');
-      state.cves = { ...data, _loaded: true, _error: false };
-      updateBadges();
-    } catch (e) {
-      console.error('CVE load failed:', e);
-      state.cves._error = true;
-    } finally {
-      if (currentPage === 'dashboard') renderSummaryCards();
-    }
-  })().finally(() => { cveLoadPromise = null; });
-  return cveLoadPromise;
 }
 
 async function loadCheckResults() {
@@ -185,10 +164,9 @@ function ensureNetworkToggleControls() {
 
 function refreshData() {
   loadAll().then(() => {
-    if (currentPage === 'security') window.SecuritySearch.render(true);
+    if (currentPage === 'security') window.NetGuardOperations.security(true);
     else renderPage(currentPage);
   });
-  loadCVEs();
 }
 
 // ===== WEBSOCKET =====
@@ -584,7 +562,7 @@ function navigateTo(page) {
   const titles = {
     dashboard:'전체 대시보드', servers:'서버 모니터링', switches:'스위치 모니터링',
     environment:'항온항습 / UPS', processes:'소프트웨어 검색',
-    security:'취약점 (CVE/CWE/CVSS)', 'security-checks':'서버 점검', events:'이벤트 로그',
+    security:'보안 업데이트 권고', 'security-checks':'점검', events:'이벤트 로그',
     thresholds:'임계값 설정', alerts:'알림 설정', devices:'장비 관리',
     users:'사용자 관리', changelog:'업데이트 내역'
   };
@@ -623,7 +601,6 @@ function updateBadges() {
   setBadge('badge-dashboard', active.length);
   setBadge('badge-servers',   srvEvt.length);
   setBadge('badge-switches',  swEvt.length);
-  setBadge('badge-security',  state.cves.total || 0);
   setBadge('badge-security-checks', state.checkResults?.summary?.fail_count || 0);
   setBadge('badge-events', active.length);
   const bellEl = document.getElementById('bell-badge-count');
@@ -734,28 +711,6 @@ function renderSummaryCards() {
       upsDev ? '<span style="color:var(--text-muted)">수집 대기중</span>' : '<span style="color:var(--text-muted)">장비 미등록</span>');
   }
 
-  // CVE
-  const cveEl = document.getElementById('summary-cve-val');
-  if (cveEl) {
-    if (state.cves._error) {
-      cveEl.textContent = '--';
-      cveEl.className = 'summary-value';
-      setElHtml('summary-cve-status', '<span style="color:var(--text-muted)">취약점 조회 실패</span>');
-    } else if (!state.cves._loaded) {
-      cveEl.textContent = '--';
-      cveEl.className = 'summary-value';
-      setElHtml('summary-cve-status', '<span style="color:var(--text-muted)">로딩중</span>');
-    } else {
-      const total  = state.cves.total || 0;
-      const counts = state.cves.counts || {};
-      cveEl.textContent = total;
-      cveEl.className   = 'summary-value' + (total > 0 ? ' critical' : '');
-      setElHtml('summary-cve-status',
-        total === 0
-          ? '<span class="dot green"></span>취약점 없음'
-          : `<span class="dot red"></span>Critical ${counts.CRITICAL||0} <span class="dot orange"></span>High ${counts.HIGH||0}`);
-    }
-  }
 }
 
 function renderDeviceGrid() {
@@ -1421,8 +1376,8 @@ function renderCheckServerSummary() {
 async function showCheckRunResults(id, title) {
   const tbody = document.getElementById('check-results-tbody');
   if (!tbody) return;
-  const pdfButton = document.getElementById('ops-check-pdf');
-  if (pdfButton) { pdfButton.hidden=true; delete pdfButton.dataset.pdf; }
+  const htmlButton = document.getElementById('ops-check-html');
+  if (htmlButton) { htmlButton.hidden=true; delete htmlButton.dataset.html; }
   setEl('check-detail-title', `점검 상세 결과 - ${title || id}`);
   tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px">불러오는 중...</td></tr>';
   try {
@@ -1431,7 +1386,7 @@ async function showCheckRunResults(id, title) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px">상세 결과 없음</td></tr>';
       return;
     }
-    if (pdfButton) { pdfButton.dataset.pdf=String(id); pdfButton.hidden=false; }
+    if (htmlButton) { htmlButton.dataset.html=String(id); htmlButton.hidden=false; }
     tbody.innerHTML = rows.map(r => `<tr>
       <td>${checkStatusBadge(r.result_status)}</td>
       <td style="font-weight:600">${escapeHtml(r.hostname || '--')}</td>
@@ -1478,56 +1433,6 @@ async function deleteCheckRun(id) {
   } catch (e) {
     showToast('삭제 실패: ' + e.message);
   }
-}
-
-function renderCVSSChart() {
-  const ctx = document.getElementById('cvss-chart');
-  if (!ctx) return;
-  destroyChart('cvss');
-  const bins = [0,0,0,0,0,0,0,0,0,0];
-  (state.cves.items||[]).forEach(c => { bins[Math.min(9,Math.floor(c.cvss))]++; });
-  chartInstances['cvss'] = new Chart(ctx, {
-    type:'bar',
-    data:{ labels:['0-1','1-2','2-3','3-4','4-5','5-6','6-7','7-8','8-9','9-10'],
-      datasets:[{data:bins, backgroundColor:['#22c55e','#22c55e','#22c55e','#22c55e','#f59e0b','#f59e0b','#f59e0b','#f97316','#ef4444','#ef4444'], borderRadius:3}] },
-    options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:false}},
-      scales:{x:{ticks:{color:'#8b949e',font:{size:10}},grid:{color:'#1e2a3a'}},y:{ticks:{color:'#8b949e',font:{size:10}},grid:{color:'#1e2a3a'},stepSize:1}}}
-  });
-}
-
-function renderAffectedChartLegacy() {
-  const ctx = document.getElementById('affected-chart');
-  if (!ctx) return;
-  destroyChart('affected');
-  const cnt = {};
-  (state.cves.items||[]).forEach(c => (c.affected_devices||[c.device]).forEach(d => { cnt[d]=(cnt[d]||0)+1; }));
-  const devs = Object.entries(cnt);
-  if (devs.length === 0) { chartInstances['affected'] = makeEmptyChart(ctx, '영향 장비'); return; }
-  chartInstances['affected'] = new Chart(ctx, {
-    type:'doughnut',
-    data:{ labels:devs.map(d=>d[0]), datasets:[{data:devs.map(d=>d[1]),backgroundColor:['#3B82F6','#22c55e','#f59e0b','#ef4444','#a855f7','#06b6d4']}] },
-    options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{position:'right',labels:{color:'#8b949e',font:{size:10}}}}}
-  });
-}
-
-function renderCVETableLegacy() {
-  const tbody = document.getElementById('cve-tbody');
-  if (!tbody) return;
-  const items = state.cves.items||[];
-  if (items.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px">CVE 데이터 없음 - data/nvd_cache/에 NVD 피드 파일 필요</td></tr>';
-    return;
-  }
-  tbody.innerHTML = items.map(c => `
-    <tr>
-      <td style="font-family:var(--mono);font-weight:600;color:var(--accent)">${c.cve_id}</td>
-      <td><span class="badge ${c.severity.toLowerCase()}">${c.severity}</span></td>
-      <td style="font-weight:700;color:${c.cvss>=9?'var(--red)':c.cvss>=7?'var(--orange)':'var(--yellow)'}">${c.cvss.toFixed(1)}</td>
-      <td style="font-size:11px;color:var(--text-muted)">${c.cwe||'--'}</td>
-      <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${c.description}">${c.description}</td>
-      <td>${(c.affected_devices||[c.device]).map(d=>`<span class="badge info" style="margin-right:2px">${d}</span>`).join('')}</td>
-      <td><button class="btn-sm" onclick="showCVEDetail('${c.cve_id}')">상세</button></td>
-    </tr>`).join('');
 }
 
 // ===== EVENTS =====
@@ -2441,37 +2346,6 @@ window.renderAlertConfig = renderAlertConfig;
 window.saveAlertConfig = saveAlertConfig;
 window.testEmail = testEmail;
 window.testKakao = testKakao;
-function updateNVD()       { showToast('오프라인 환경은 scripts/download_nvd.py로 파일을 생성한 뒤 반입하세요.'); }
-
-// Previous CVE table renderer kept for reference during migration.
-function renderCVETableDeprecated() {
-  const tbody = document.getElementById('cve-tbody');
-  if (!tbody) return;
-  const items = state.cves.items || [];
-  if (items.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px">?쒖떆??CVE ?곗씠???놁쓬</td></tr>';
-    return;
-  }
-  tbody.innerHTML = items.map(c => `
-    <tr>
-      <td style="font-family:var(--mono);font-weight:600;color:var(--accent)">${c.cve_id}</td>
-      <td><span class="badge ${c.severity.toLowerCase()}">${c.severity}</span></td>
-      <td style="font-weight:700;color:${c.cvss>=9?'var(--red)':c.cvss>=7?'var(--orange)':'var(--yellow)'}">${c.cvss.toFixed(1)}</td>
-      <td style="font-size:11px;color:var(--text-muted)">${c.cwe || '--'}</td>
-      <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${c.description}">${c.description}</td>
-      <td>${(c.affected_devices || [c.device]).map(d => `<span class="badge info" style="margin-right:2px">${d}</span>`).join('')}</td>
-      <td><span class="badge medium">誘몄셿猷?/span></td>
-      <td style="white-space:nowrap">
-        <button class="btn-sm" onclick="showCVEDetail('${c.cve_id}')">상세</button>
-        <button class="btn-sm" onclick="completeCVE('${c.cve_id}')">?꾨즺</button>
-      </td>
-    </tr>`).join('');
-}
-
-async function completeCVE(id) {
-  window.SecuritySearch.confirmAction(id, false);
-}
-
 async function renderDevices() {
   window.NetGuardOperations.deletedAgents();
   const tbody = document.getElementById('devices-tbody');
@@ -2551,74 +2425,6 @@ async function renderEvents(filter) {
   }).join('');
 }
 
-function renderAffectedChart() {
-  const ctx = document.getElementById('affected-chart');
-  if (!ctx) return;
-  destroyChart('affected');
-  const cnt = {};
-  (state.cves.items || []).forEach(c => {
-    (c.affected_devices || [c.device]).forEach(d => {
-      cnt[d] = (cnt[d] || 0) + 1;
-    });
-  });
-  const devs = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
-  if (devs.length === 0) {
-    chartInstances['affected'] = makeEmptyChart(ctx, '영향 장비');
-    return;
-  }
-  chartInstances['affected'] = new Chart(ctx, {
-    type: 'bar',
-    data: {
-      labels: devs.map(d => d[0]),
-      datasets: [{
-        data: devs.map(d => d[1]),
-        backgroundColor: ['#3B82F6','#22c55e','#f59e0b','#ef4444','#a855f7','#06b6d4'],
-        borderRadius: 3
-      }]
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: true,
-      plugins: { legend: { display: false } },
-      scales: {
-        x: {
-          ticks: { color: '#8b949e', font: { size: 10 }, maxRotation: 35, minRotation: 0 },
-          grid: { color: '#1e2a3a' }
-        },
-        y: {
-          ticks: { color: '#8b949e', font: { size: 10 } },
-          grid: { color: '#1e2a3a' },
-          stepSize: 1
-        }
-      }
-    }
-  });
-}
-
-// Final CVE table renderer. Keep action labels explicit for operators.
-function renderCVETable() {
-  const tbody = document.getElementById('cve-tbody');
-  if (!tbody) return;
-  const items = state.cves.items || [];
-  if (items.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:var(--text-muted);padding:24px">표시할 CVE 데이터 없음</td></tr>';
-    return;
-  }
-  tbody.innerHTML = items.map(c => `
-    <tr>
-      <td style="font-family:var(--mono);font-weight:600;color:var(--accent)">${c.cve_id}</td>
-      <td><span class="badge ${c.severity.toLowerCase()}">${c.severity}</span></td>
-      <td style="font-weight:700;color:${c.cvss>=9?'var(--red)':c.cvss>=7?'var(--orange)':'var(--yellow)'}">${c.cvss.toFixed(1)}</td>
-      <td style="font-size:11px;color:var(--text-muted)">${c.cwe || '--'}</td>
-      <td style="max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${c.description}">${c.description}</td>
-      <td>${(c.affected_devices || [c.device]).map(d => `<span class="badge info" style="margin-right:2px">${d}</span>`).join('')}</td>
-      <td><span class="badge medium">패치 대기</span></td>
-      <td style="white-space:nowrap">
-        <button class="btn-sm" onclick="showCVEDetail('${c.cve_id}')">상세</button>
-        ${isAdminUser() ? `<button class="btn-sm" onclick="completeCVE('${c.cve_id}')">패치 완료</button>` : ''}
-      </td>
-    </tr>`).join('');
-}
 function showAddProcess()  { showToast('프로세스는 SNMP hrSWRun OID 지원 장비에서 자동 수집됩니다.'); }
 
 window.setOverviewMetric = setOverviewMetric;
@@ -2627,10 +2433,6 @@ window.setNetworkTimeRange = setNetworkTimeRange;
 window.resetSwitchErrorCounters = resetSwitchErrorCounters;
 window.changeTimeRange = changeTimeRange;
 window.updateSnmpV3Fields = updateSnmpV3Fields;
-
-async function showCVEDetail(id) {
-  await window.SecuritySearch.detail(id);
-}
 
 function showToast(msg) {
   const t = document.createElement('div');

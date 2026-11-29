@@ -4,9 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SNMP 통합 모니터링 대시보드</title>
-  <link rel="stylesheet" href="css/style.css?v=20260616-1" />
-  <link rel="stylesheet" href="css/security-search.css?v=20261105-1" />
-  <link rel="stylesheet" href="css/operations.css?v=1.2.73" />
+  <link rel="stylesheet" href="css/style.css?v=1.2.74" />
+  <link rel="stylesheet" href="css/operations.css?v=1.2.74" />
   <link rel="stylesheet" href="css/software-inventory.css?v=1.2.63" />
   <script src="js/chart.umd.min.js"></script>
   <script>
@@ -71,8 +70,7 @@
         <span class="nav-icon">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         </span>
-        <span class="nav-label">취약점 (CVE/CWE)</span>
-        <span class="nav-badge danger" id="badge-security" style="display:none">0</span>
+        <span class="nav-label">보안 업데이트 권고</span>
       </li>
       <li class="nav-item" data-page="processes">
         <span class="nav-icon">
@@ -84,7 +82,7 @@
         <span class="nav-icon">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
         </span>
-        <span class="nav-label">서버 점검</span>
+        <span class="nav-label">점검</span>
         <span class="nav-badge warning" id="badge-security-checks" style="display:none">0</span>
       </li>
       <li class="nav-item" data-page="events">
@@ -218,16 +216,6 @@
               <div class="summary-value" id="summary-ups-val">--</div>
               <div class="summary-label">UPS 배터리</div>
               <div class="summary-status" id="summary-ups-status"><span class="dot gray"></span>대기중</div>
-            </div>
-          </div>
-          <div class="summary-card">
-            <div class="summary-icon security">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            </div>
-            <div class="summary-body">
-              <div class="summary-value" id="summary-cve-val">--</div>
-              <div class="summary-label">CVE 취약점</div>
-              <div class="summary-status" id="summary-cve-status"><span class="dot gray"></span>대기중</div>
             </div>
           </div>
         </div>
@@ -456,72 +444,23 @@
 
       <!-- ===== SECURITY PAGE ===== -->
       <div class="page" id="page-security">
-        <nav class="ops-tabs" aria-label="보안 정보"><button id="ops-advisory-tab" aria-selected="true">보안 업데이트 권고</button><button id="ops-nvd-tab" aria-selected="false">로컬 NVD 검색</button></nav>
         <section id="ops-advisories">
           <header class="ops-heading"><h1>보안 업데이트 권고</h1><span id="ops-sync-status" role="status"></span></header>
           <form id="ops-advisory-form" class="ops-toolbar"><input id="ops-advisory-query" type="search" maxlength="200" placeholder="제품명, 공지 제목, CVE" aria-label="보안공지 검색" /><button class="btn-primary" type="submit"><i data-lucide="search"></i>검색</button><button type="button" id="ops-sync" class="btn-secondary" data-ops-admin><i data-lucide="refresh-cw"></i>RSS 동기화</button><label class="btn-secondary ops-import" data-ops-admin><i data-lucide="upload"></i>RSS 파일 반입<input id="ops-rss-file" type="file" accept=".xml,.rss" /></label></form>
+          <form id="ops-advisory-settings" class="ops-toolbar ops-settings" data-ops-admin hidden aria-label="RSS 자동 동기화 설정">
+            <label><input id="ops-auto-enabled" type="checkbox" role="switch" disabled />자동 동기화</label>
+            <label for="ops-auto-interval">주기 <select id="ops-auto-interval" disabled><option value="300">5분</option><option value="900">15분</option><option value="1800">30분</option><option value="3600">1시간</option></select></label>
+            <button id="ops-settings-save" type="submit" class="btn-secondary" disabled><i data-lucide="save"></i>저장</button>
+            <span id="ops-settings-status" role="status" aria-live="polite"></span>
+          </form>
           <p class="ops-note">KISA 공개 보안공지 · 영향 후보는 제품명 기준이며 취약 버전 확인이 필요합니다.</p>
           <div id="ops-advisory-error" class="ops-error" role="alert" hidden></div>
           <div id="ops-advisory-list" aria-live="polite"></div>
           <footer class="ops-toolbar"><button id="ops-advisory-prev" class="btn-secondary" title="이전 페이지" aria-label="이전 페이지"><i data-lucide="chevron-left"></i></button><span id="ops-advisory-page"></span><button id="ops-advisory-next" class="btn-secondary" title="다음 페이지" aria-label="다음 페이지"><i data-lucide="chevron-right"></i></button></footer>
         </section>
-        <div id="ops-nvd" hidden>
-        <header class="vs-heading">
-          <div><span class="vs-eyebrow">SECURITY / LOCAL INTELLIGENCE</span><h1>취약점 검색</h1></div>
-          <div class="vs-source"><span class="vs-source-label"><i data-lucide="database"></i> 로컬 NVD</span><span id="vs-updated">마지막 업데이트 확인 중</span></div>
-        </header>
-        <form id="vs-search-form" class="vs-search-form" role="search">
-          <i data-lucide="search" aria-hidden="true"></i>
-          <input id="vs-query" type="search" maxlength="500" aria-label="취약점 검색어" placeholder="IP, 장비명, CVE, CWE, 제품명" autocomplete="off" />
-          <button type="submit" class="btn-primary"><i data-lucide="search"></i>검색</button>
-          <button type="button" id="vs-refresh" class="vs-icon-button" aria-label="검색 결과 새로고침" title="검색 결과 새로고침"><i data-lucide="refresh-cw"></i></button>
-        </form>
-        <div class="vs-metrics" aria-label="검색 결과 요약">
-          <div><span>검색된 CVE</span><strong id="vs-total-cves">--</strong></div>
-          <div><span>영향 후보 자산</span><strong id="vs-total-assets">--</strong></div>
-          <div class="vs-critical"><span>Critical</span><strong id="vs-total-critical">--</strong></div>
-          <div class="vs-high"><span>High</span><strong id="vs-total-high">--</strong></div>
-          <div><span>로컬 NVD 항목</span><strong id="vs-catalog-total">--</strong></div>
-        </div>
-        <div id="vs-error" class="vs-message vs-error" role="alert" hidden></div>
-        <div id="vs-source-warning" class="vs-message" role="status" hidden></div>
-        <div class="vs-mobile-tools"><button class="btn-secondary" id="vs-filter-toggle" aria-expanded="false" aria-controls="vs-filter-sidebar"><i data-lucide="list-filter"></i>필터</button></div>
-        <div class="vs-workspace">
-          <aside class="vs-filters" id="vs-filter-sidebar" aria-label="검색 필터">
-            <div class="vs-section-title"><h2><i data-lucide="list-filter"></i> 검색 필터</h2><button id="vs-reset" class="vs-icon-button" title="검색 조건 초기화" aria-label="검색 조건 초기화"><i data-lucide="rotate-ccw"></i></button></div>
-            <label for="vs-scope">검색 범위</label>
-            <select id="vs-scope"><option value="affected">등록 자산 연관</option><option value="catalog">로컬 NVD 전체</option></select>
-            <fieldset class="vs-severities"><legend>심각도</legend>
-              <label><input type="checkbox" value="CRITICAL" /><span class="vs-dot critical"></span>Critical<span data-vs-count="CRITICAL">0</span></label>
-              <label><input type="checkbox" value="HIGH" /><span class="vs-dot high"></span>High<span data-vs-count="HIGH">0</span></label>
-              <label><input type="checkbox" value="MEDIUM" /><span class="vs-dot medium"></span>Medium<span data-vs-count="MEDIUM">0</span></label>
-              <label><input type="checkbox" value="LOW" /><span class="vs-dot low"></span>Low<span data-vs-count="LOW">0</span></label>
-              <label><input type="checkbox" value="NONE" /><span class="vs-dot none"></span>미평가<span data-vs-count="NONE">0</span></label>
-            </fieldset>
-            <label for="vs-type">장비 유형</label><select id="vs-type"><option value="">전체 유형</option><option value="server">서버</option><option value="switch">스위치</option><option value="env">항온항습기</option><option value="ups">UPS</option><option value="rpi">라즈베리파이</option></select>
-            <label>CVSS 점수</label><div class="vs-score-range"><input id="vs-min" type="number" min="0" max="10" step="0.1" value="0" aria-label="최소 CVSS" /><span>~</span><input id="vs-max" type="number" min="0" max="10" step="0.1" value="10" aria-label="최대 CVSS" /></div>
-            <label for="vs-status">조치 상태</label><select id="vs-status"><option value="open">미조치</option><option value="completed">패치 완료</option><option value="all">전체</option></select>
-            <div class="vs-inventory"><i data-lucide="server"></i>등록 자산 <strong id="vs-registered">--</strong></div>
-          </aside>
-          <section class="vs-results" aria-label="검색 결과" aria-busy="false">
-            <div class="vs-results-toolbar">
-              <div class="vs-tabs" role="tablist" aria-label="결과 보기">
-                <button id="vs-assets-tab" role="tab" aria-selected="true" data-view="assets"><i data-lucide="network"></i>자산</button>
-                <button id="vs-cves-tab" role="tab" aria-selected="false" data-view="cves"><i data-lucide="shield-alert"></i>취약점</button>
-              </div>
-              <div class="vs-result-options"><label for="vs-sort" class="vs-sr-only">결과 정렬</label><select id="vs-sort"><option value="score">CVSS 높은 순</option><option value="newest">공개일 최신순</option><option value="id">CVE ID 순</option><option value="name">장비명 순</option></select><button id="vs-distribution-toggle" class="vs-icon-button" title="분포 보기" aria-label="분포 보기" aria-expanded="false"><i data-lucide="chart-column"></i></button></div>
-            </div>
-            <div id="vs-active-asset" hidden></div>
-            <div id="vs-distributions" class="vs-distributions" hidden><div><h3>CVSS 점수 분포</h3><div class="vs-chart"><canvas id="vs-cvss-chart" aria-label="CVSS 점수 분포"></canvas></div></div><div><h3>영향 후보 자산 분포</h3><div class="vs-chart"><canvas id="vs-assets-chart" aria-label="영향 후보 자산 분포"></canvas></div></div></div>
-            <div class="vs-result-meta"><span id="vs-result-count" role="status" aria-live="polite">검색 대기</span><span class="vs-candidate-label"><i data-lucide="info"></i>제품·버전 확인 필요</span></div>
-            <div id="vs-result-list"></div>
-            <footer class="vs-pagination"><label for="vs-page-size">페이지당 <select id="vs-page-size"><option value="20">20</option><option value="50">50</option><option value="100">100</option></select></label><div><button id="vs-prev" class="vs-icon-button" aria-label="이전 페이지" title="이전 페이지"><i data-lucide="chevron-left"></i></button><span id="vs-page-label">1 / 1</span><button id="vs-next" class="vs-icon-button" aria-label="다음 페이지" title="다음 페이지"><i data-lucide="chevron-right"></i></button></div></footer>
-          </section>
-        </div>
       </div>
 
       <!-- ===== SECURITY CHECK RESULTS PAGE ===== -->
-      </div>
       <div class="page" id="page-security-checks">
         <section class="ops-check-section">
           <header class="ops-heading"><h2>서버별 원격 점검</h2><button id="ops-check-refresh" class="btn-secondary" title="새로고침"><i data-lucide="refresh-cw"></i></button></header>
@@ -535,8 +474,8 @@
 
 
         <section class="ops-check-detail" aria-labelledby="check-detail-title">
-          <header class="ops-heading"><h2 id="check-detail-title">점검 상세 결과</h2><button id="ops-check-pdf" class="btn-secondary" hidden><i data-lucide="download"></i>PDF 다운로드</button></header>
-          <div id="ops-pdf-status" role="status" aria-live="polite"></div>
+          <header class="ops-heading"><h2 id="check-detail-title">점검 상세 결과</h2><button id="ops-check-html" class="btn-secondary" hidden><i data-lucide="download"></i>HTML 다운로드</button></header>
+          <div id="ops-html-status" role="status" aria-live="polite"></div>
           <div class="ops-table-scroll" tabindex="0" role="region" aria-label="점검 상세 결과 표">
           <table class="data-table">
             <thead><tr><th>상태</th><th>서버</th><th>항목</th><th>분류</th><th>상세</th><th>조치권고</th></tr></thead>
@@ -571,13 +510,6 @@
           <tbody id="events-tbody"></tbody>
         </table>
       </div>
-
-      <dialog id="vs-detail-dialog" class="vs-dialog" aria-labelledby="vs-detail-title">
-        <header><div><span class="vs-eyebrow">VULNERABILITY REPORT</span><h2 id="vs-detail-title">취약점 상세</h2></div><button class="vs-icon-button" id="vs-detail-close" aria-label="상세 닫기" title="닫기"><i data-lucide="x"></i></button></header>
-        <div id="vs-detail-body" class="vs-dialog-body"></div>
-        <footer id="vs-detail-footer"></footer>
-      </dialog>
-      <dialog id="vs-action-dialog" class="vs-dialog vs-action-dialog" aria-labelledby="vs-action-title"><header><h2 id="vs-action-title">조치 상태 변경</h2></header><div class="vs-dialog-body"><p id="vs-action-message"></p><p id="vs-action-error" class="vs-error" role="alert"></p></div><footer><button class="btn-secondary" id="vs-action-cancel">취소</button><button class="btn-primary" id="vs-action-confirm">확인</button></footer></dialog>
 
       <!-- ===== THRESHOLDS PAGE ===== -->
       <div class="page" id="page-thresholds">
@@ -884,9 +816,8 @@
   </div>
 
   <script src="js/lucide.min.js?v=1.8.0"></script>
-  <script src="js/dashboard.js?v=1.2.73"></script>
+  <script src="js/dashboard.js?v=1.2.74"></script>
   <script src="js/software-inventory.js?v=1.2.63"></script>
-  <script src="js/security-search.js?v=20261107-2"></script>
-  <script src="js/operations.js?v=1.2.73"></script>
+  <script src="js/operations.js?v=1.2.74"></script>
 </body>
 </html>

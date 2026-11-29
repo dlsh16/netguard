@@ -3,6 +3,8 @@
 
 # Rocky Linux 설치 및 운영 메뉴얼
 
+> **현재 v1.2.74 / 2026-11-30:** [HTML 보고서·RSS 전환 설치](HTML_RSS_UPDATE_v1.2.74.md)가 아래 PDF/NVD 안내보다 우선합니다. 기존 중앙 서버의 backend/frontend를 갱신하고 재시작합니다. ReportLab 신규 설치·Agent 갱신·DB 초기화는 필요 없습니다. RSS는 기본 5분, 기존 false 설정은 보존하며 환경에 따라 관리자 화면에서 변경합니다.
+
 > v1.2.73 / 2026-11-30: [IP/PDF 설치 및 업데이트](IP_PDF_UPDATE_v1.2.73.md)를 우선 적용합니다. Rocky 중앙 서버의 실제 Python 버전/아키텍처에 맞는 `reportlab==4.4.9` 및 전이 wheel을 반입하고 포함 한글 글꼴을 배포합니다. 기존 config/data/DB를 초기화하거나 Python 버전을 변경하지 않습니다.
 
 > 2026-11-27 / v1.2.68: [RSS·원격 점검·XLSX·링크 감지 설치](OPERATIONS_UPDATE_GUIDE.md) 및 [Rocky 운영 메뉴얼](OPERATIONS_ROCKY.md)을 먼저 따른다. 중앙 서버부터 갱신하며 기존 DB/설정을 초기화하지 않는다. 아래는 이전 설치 이력이다.
@@ -640,7 +642,6 @@ WorkingDirectory=/opt/netguard/backend
 Environment=PYTHONPATH=/opt/netguard/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=NETGUARD_LOG_DIR=/opt/netguard/logs
-Environment=NETGUARD_NVD_CACHE_DIR=/opt/netguard/data/nvd_cache
 ExecStart=/opt/netguard/venv/bin/uvicorn app:app \
     --host 0.0.0.0 \
     --port 8000 \
@@ -895,6 +896,8 @@ curl -X POST http://localhost:8000/api/devices \
 ---
 
 ## 12. CVE 취약점 DB 오프라인 구성
+
+> **아래는 v1.2.73 이하 구버전 전용입니다. v1.2.74에서는 실행하지 않습니다.** 현재 신규 설치/업데이트는 [RSS 자동 동기화·폐쇄망 XML 반입](HTML_RSS_UPDATE_v1.2.74.md)을 사용합니다. NVD timer를 새로 등록하지 마세요.
 
 ### 12.1 인터넷 환경에서 오프라인 반입용 NVD 피드 다운로드
 
@@ -1281,8 +1284,7 @@ curl http://localhost:8000/health
 # 2. 백업에서 DB 복구 (섹션 16.2)
 # 3. 설정 파일 복구
 cp /opt/backup/netguard/config_latest.yaml /opt/netguard/config/config.yaml
-# 4. NVD 캐시 복사
-cp -r /opt/backup/nvd_cache/* /opt/netguard/data/nvd_cache/
+# 4. 점검 원본 저장소를 승인된 백업에서 복원 (NVD 캐시는 현재 버전에서 사용하지 않음)
 # 5. 서비스 시작
 sudo systemctl start netguard
 ```
@@ -1454,6 +1456,8 @@ sudo systemctl restart netguard
 ```
 
 #### NVD 캐시 경로 오류
+
+> v1.2.73 이하에서만 해당합니다. v1.2.74에는 아래 환경변수/경로 수정을 적용하지 않습니다.
 
 `OSError: [Errno 30] Read-only file system: 'data'`가 `CVEChecker`에서 발생하면
 상대경로 `data/nvd_cache`가 `/opt/netguard/backend/data`로 해석된 것입니다.

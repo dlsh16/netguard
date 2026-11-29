@@ -50,6 +50,15 @@ async def init_db():
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.74','점검 HTML 및 RSS 보안 업데이트 권고','중앙 서버·웹 갱신, Agent 변경 없음',
+                    $1::jsonb,'system','2026-11-30'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.74')''',
+                json.dumps(['backend/security/check_export.py, api/check_export_routes.py, assets/check_report: 독립 실행 HTML 보고서 다운로드',
+                            'backend/security/advisories.py, api/advisory_routes.py, config.py: RSS 기본 5분 동기화 및 설정 저장·즉시 적용',
+                            'backend/app.py, api/routes.py: 로컬 NVD 실행 종료 및 기존 API 410 안내, 기존 캐시 보존',
+                            'frontend/index.html, js/dashboard.js, js/operations.js, css: CVE 숫자 삭제·4개 요약 재배치·메뉴 이름 변경',
+                            'docs/GUIDE.md, HTML_RSS_UPDATE_v1.2.74.md: Windows/Rocky 설치·운영 갱신'],ensure_ascii=False))
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.73','Agent 관리 IP 검증 및 점검 PDF','Windows/Linux Agent 및 중앙 서버 갱신 필요',
                     $1::jsonb,'system','2026-11-30'::timestamptz
                 WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.73')''',

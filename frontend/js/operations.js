@@ -3,26 +3,61 @@
   const $ = id => document.getElementById(id);
   const esc = value => escapeHtml(String(value ?? ''));
   const date = value => value ? new Date(value).toLocaleString('ko-KR') : '--';
+  const intervalLabel = seconds => seconds%60 ? `${seconds}초` : `${seconds/60}분`;
   const statusNames = {queued:'대기',running:'실행 중',completed:'완료',failed:'실패',expired:'대기 만료',unknown:'결과 미확인',cancelled:'취소'};
-  let advisoryPage=1, jobPage=1, nvd=false, lastAdvisory=0, lastChecks=0, busyChecks=false, advisoryRequest=0;
+  let advisoryPage=1, jobPage=1, lastAdvisory=0, lastChecks=0, busyChecks=false, advisoryRequest=0;
+  let settingsReady=false, settingsDirty=false, settingsSaving=false, settingsLocked=false;
   const icons=()=>window.lucide?.createIcons();
-  const pdfBusy=new Set();
-  async function downloadPdf(button) {
-    const id=button.dataset.pdf;
-    if(pdfBusy.has(id))return;
-    pdfBusy.add(id);button.disabled=true;button.setAttribute('aria-busy','true');
-    const status=$('ops-pdf-status');status.textContent='PDF를 생성하고 있습니다.';
+  const htmlBusy=new Set();
+  function updateDownloadButtons() {
+    document.querySelectorAll('[data-html]').forEach(button=>{
+      const busy=htmlBusy.has(button.dataset.html);
+      button.disabled=busy;
+      if(busy)button.setAttribute('aria-busy','true');else button.removeAttribute('aria-busy');
+    });
+  }
+  async function downloadHtml(button) {
+    const id=button.dataset.html;
+    if(htmlBusy.has(id))return;
+    htmlBusy.add(id);updateDownloadButtons();
+    const status=$('ops-html-status');status.textContent='HTML을 다운로드하고 있습니다.';
+    error('ops-check-error');
     try {
-      const response=await fetch(`/api/security/checks/runs/${encodeURIComponent(id)}/pdf`,{headers:{Authorization:'Bearer '+localStorage.getItem('ng_token')}});
-      if(!response.ok){const problem=await response.json().catch(()=>({}));throw new Error(problem.detail||`PDF 다운로드 실패 (${response.status})`);}
+      const response=await fetch(`/api/security/checks/runs/${encodeURIComponent(id)}/html`,{headers:{Authorization:'Bearer '+localStorage.getItem('ng_token')}});
+      if(!response.ok){const problem=await response.json().catch(()=>({}));throw new Error(problem.detail||`HTML 다운로드 실패 (${response.status})`);}
       const url=URL.createObjectURL(await response.blob());
-      const a=document.createElement('a');a.href=url;a.download=`NetGuard-점검결과-${id}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
-      status.textContent='PDF 다운로드를 시작했습니다.';
+      const a=document.createElement('a');a.href=url;a.download=`NetGuard-점검결과-${id}.html`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      status.textContent='HTML 다운로드를 시작했습니다.';
     }catch(e){status.textContent=e.message;error('ops-check-error',e.message);}
-    finally{pdfBusy.delete(id);button.disabled=false;button.removeAttribute('aria-busy');}
+    finally{htmlBusy.delete(id);updateDownloadButtons();}
   }
   document.querySelectorAll('[data-page]').forEach(link=>link.addEventListener('click',()=>$('sidebar').classList.remove('mobile-open')));
   function error(id, value='') { $(id).textContent=value; $(id).hidden=!value; }
+  function updateSettingsControls() {
+    const disabled=!settingsReady||settingsLocked||settingsSaving;
+    $('ops-auto-enabled').disabled=disabled;
+    $('ops-auto-interval').disabled=disabled;
+    $('ops-settings-save').disabled=disabled||!settingsDirty;
+    $('ops-advisory-settings').setAttribute('aria-busy',String(settingsSaving));
+  }
+  function renderSettings(data, saved=false) {
+    settingsLocked=!!data.settings_locked;
+    if(!settingsDirty&&(!settingsSaving||saved)){
+      $('ops-auto-enabled').checked=!!data.automatic;
+      const interval=String(data.interval_seconds);
+      // Explicit environment intervals may differ from the editable presets.
+      $('ops-auto-interval').querySelector('[data-custom-interval]')?.remove();
+      if(!Array.from($('ops-auto-interval').options).some(option=>option.value===interval)){
+        const option=new Option(`${intervalLabel(data.interval_seconds)} (현재)`,interval);
+        option.dataset.customInterval='';$('ops-auto-interval').add(option);
+      }
+      $('ops-auto-interval').value=interval;
+      settingsReady=true;
+    }
+    if(settingsLocked)$('ops-settings-status').textContent='환경변수 고정';
+    else if($('ops-settings-status').textContent==='환경변수 고정')$('ops-settings-status').textContent='';
+    updateSettingsControls();
+  }
   async function advisories(force=false) {
     if (!force && Date.now()-lastAdvisory<15000) return;
     const request=++advisoryRequest;
@@ -31,14 +66,14 @@
       const data=await api(`/security/advisories?q=${encodeURIComponent($('ops-advisory-query').value)}&page=${advisoryPage}`);
       if(request!==advisoryRequest)return;
       lastAdvisory=Date.now(); error('ops-advisory-error',data.sync?.error || '');
-      $('ops-sync-status').textContent=`마지막 수신: ${date(data.sync?.succeeded_at)} · ${data.automatic ? `자동 ${Math.round(data.interval_seconds/60)}분` : '수동 / 파일 반입'}`;
+      renderSettings(data);
+      $('ops-sync-status').textContent=`마지막 수신: ${date(data.sync?.succeeded_at)} · ${data.automatic ? `자동 ${intervalLabel(data.interval_seconds)}` : '수동 / 파일 반입'}`;
       $('ops-advisory-list').innerHTML=data.items.map(item=>`<article class="ops-advisory"><time>${date(item.published_at)}</time><h2><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a></h2><p>${esc(item.summary || '본문은 공식 공지에서 확인하세요.')}</p><details ${item.match_count?'open':''}><summary>영향 후보 ${item.match_count}건 · 제품·버전 확인 필요</summary>${item.match_count?`<div class="ops-table-scroll"><table class="data-table"><thead><tr><th>서버명</th><th>IP</th><th>소프트웨어 / OS</th><th>버전</th><th>판단 근거</th><th>정보 수신</th></tr></thead><tbody>${item.matches.map(m=>`<tr><td>${esc(m.server_name)}</td><td>${esc(m.ip_address)}</td><td>${esc(m.software_name)}</td><td>${esc(m.software_version||'미확인')}</td><td>${esc(m.reason)}</td><td>${date(m.inventory_at)}</td></tr>`).join('')}</tbody></table></div>${item.match_count>200?'<p>상위 200건 표시</p>':''}`:'<p>수집된 자산 정보에서 일치 후보가 없습니다. 미수집 소프트웨어는 판정 대상에서 제외됩니다.</p>'}</details></article>`).join('') || '<p class="ops-note">수신된 보안공지가 없습니다.</p>';
       $('ops-advisory-page').textContent=`${advisoryPage} / ${Math.max(1,Math.ceil(data.total/20))} · ${data.total}건`;
       $('ops-advisory-prev').disabled=advisoryPage<=1; $('ops-advisory-next').disabled=advisoryPage*20>=data.total;
     }catch(e){error('ops-advisory-error',e.message);}
   }
-  async function security(){ if(nvd)await window.SecuritySearch.render(); else await advisories(); }
-  async function selectSecurity(value){nvd=value;$('ops-nvd').hidden=!value;$('ops-advisories').hidden=value;$('ops-nvd-tab').setAttribute('aria-selected',String(value));$('ops-advisory-tab').setAttribute('aria-selected',String(!value));await security();}
+  async function security(force=false){await advisories(force);}
   async function jobs(){
     const params=new URLSearchParams({page:jobPage});
     if($('ops-check-device').value)params.set('device_id',$('ops-check-device').value);
@@ -46,9 +81,9 @@
     if(from)params.set('since',new Date(from+'T00:00:00').toISOString());
     if(to){const end=new Date(to+'T00:00:00');end.setDate(end.getDate()+1);params.set('until',end.toISOString());}
     const data=await api('/security/checks/jobs?'+params);
-    $('ops-check-jobs').innerHTML=data.items.map(j=>`<tr><td>${esc(j.name)}<br>${esc(j.ip_address)}</td><td>${j.run_type==='security'?'취약점 점검':'정기 점검'}</td><td>${date(j.requested_at)}</td><td>${date(j.started_at)}</td><td>${date(j.completed_at)}</td><td>${esc(statusNames[j.status]||j.status)} <div class="ops-result-actions">${j.run_id?`<button class="btn-sm" data-run="${j.run_id}" title="점검 상세 결과"><i data-lucide="list-checks"></i>결과</button><button class="btn-sm" data-pdf="${j.run_id}" ${pdfBusy.has(String(j.run_id))?'disabled':''} title="점검 결과 PDF 다운로드"><i data-lucide="download"></i>PDF</button>`:''}${j.status==='queued'&&isAdminUser()?`<button class="btn-sm" data-cancel="${j.id}">취소</button>`:''}</div><div>${esc(j.detail)}</div></td></tr>`).join('') || '<tr><td colspan="6">조회 기간에 실행 이력이 없습니다.</td></tr>';
+    $('ops-check-jobs').innerHTML=data.items.map(j=>`<tr><td>${esc(j.name)}<br>${esc(j.ip_address)}</td><td>${j.run_type==='security'?'취약점 점검':'정기 점검'}</td><td>${date(j.requested_at)}</td><td>${date(j.started_at)}</td><td>${date(j.completed_at)}</td><td>${esc(statusNames[j.status]||j.status)} <div class="ops-result-actions">${j.run_id?`<button class="btn-sm" data-run="${j.run_id}" title="점검 상세 결과"><i data-lucide="list-checks"></i>결과</button><button class="btn-sm" data-html="${j.run_id}" title="점검 결과 HTML 다운로드"><i data-lucide="download"></i>HTML</button>`:''}${j.status==='queued'&&isAdminUser()?`<button class="btn-sm" data-cancel="${j.id}">취소</button>`:''}</div><div>${esc(j.detail)}</div></td></tr>`).join('') || '<tr><td colspan="6">조회 기간에 실행 이력이 없습니다.</td></tr>';
     $('ops-job-page').textContent=`${jobPage} 페이지`;$('ops-job-prev').disabled=jobPage===1;$('ops-job-next').disabled=!data.has_more;
-    icons();
+    updateDownloadButtons();icons();
   }
   async function checks(force=false){
     if(busyChecks||(!force&&Date.now()-lastChecks<15000))return;
@@ -69,7 +104,21 @@
       await jobs();lastChecks=Date.now();error('ops-check-error');icons();
     }catch(e){error('ops-check-error',e.message);}finally{busyChecks=false;}
   }
-  $('ops-advisory-tab').onclick=()=>selectSecurity(false);$('ops-nvd-tab').onclick=()=>selectSecurity(true);
+  $('ops-advisory-settings').onchange=()=>{settingsDirty=true;$('ops-settings-status').textContent='저장 전';updateSettingsControls();};
+  $('ops-advisory-settings').onsubmit=async e=>{
+    e.preventDefault();
+    if(!isAdminUser()||!settingsReady||settingsLocked||settingsSaving||!settingsDirty)return;
+    settingsSaving=true;advisoryRequest++;updateSettingsControls();
+    $('ops-settings-status').textContent='저장 중';
+    try{
+      const data=await api('/security/advisories/settings','POST',{enabled:$('ops-auto-enabled').checked,interval_seconds:Number($('ops-auto-interval').value)});
+      advisoryRequest++;settingsDirty=false;
+      renderSettings({...data,settings_locked:data.settings_locked??settingsLocked},true);
+      $('ops-settings-status').textContent=settingsLocked?'환경변수 고정':'저장됨';
+      await advisories(true);
+    }catch(err){error('ops-advisory-error',err.message);$('ops-settings-status').textContent='저장 실패';}
+    finally{settingsSaving=false;updateSettingsControls();}
+  };
   $('ops-advisory-form').onsubmit=e=>{e.preventDefault();advisoryPage=1;advisories(true);};
   $('ops-advisory-prev').onclick=()=>{advisoryPage--;advisories(true);};$('ops-advisory-next').onclick=()=>{advisoryPage++;advisories(true);};
   $('ops-sync').onclick=async e=>{e.currentTarget.disabled=true;try{await api('/security/advisories/sync','POST');await advisories(true);}catch(err){error('ops-advisory-error',err.message);}finally{$('ops-sync').disabled=false;}};
@@ -85,15 +134,15 @@
   $('page-security-checks').addEventListener('click',async e=>{
     const button=e.target.closest('button');if(!button)return;
     try{
-      if(button.dataset.pdf){await downloadPdf(button);return;}
-      if(button.dataset.run){await showCheckRunResults(Number(button.dataset.run),'원격 점검');$('check-detail-title').scrollIntoView({block:'start',behavior:'smooth'});return;}
+      if(button.dataset.html){await downloadHtml(button);return;}
+      if(button.dataset.run){await showCheckRunResults(Number(button.dataset.run),'원격 점검');updateDownloadButtons();$('check-detail-title').scrollIntoView({block:'start',behavior:'smooth'});return;}
       if(button.dataset.check){if(!confirm('이 서버에서 '+(button.dataset.check==='security'?'취약점 점검':'정기 점검')+'을 실행하시겠습니까? 점검 중 CPU/디스크 부하가 발생할 수 있습니다.'))return;button.disabled=true;await api(`/security/checks/agents/${button.dataset.device}/jobs`,'POST',{run_type:button.dataset.check});await checks(true);}
       if(button.dataset.enroll){if(!confirm('새 연결키를 발급하면 기존 연결키는 폐기됩니다. 계속하시겠습니까?'))return;button.disabled=true;const cfg=await api(`/security/checks/agents/${button.dataset.enroll}/enroll`,'POST');$('ops-token-value').textContent=JSON.stringify(cfg,null,2);$('ops-token-dialog').showModal();await checks(true);}
       if(button.dataset.cancel){button.disabled=true;await api(`/security/checks/jobs/${button.dataset.cancel}/cancel`,'POST');await checks(true);}
     }catch(err){button.disabled=false;error('ops-check-error',err.message);}
   });
   $('ops-export-assets').onclick=async e=>{const btn=e.currentTarget;btn.disabled=true;try{const r=await fetch('/api/assets/export.xlsx',{headers:{Authorization:'Bearer '+localStorage.getItem('ng_token')}});if(!r.ok)throw new Error('엑셀 다운로드 실패: '+r.status);const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='NetGuard-정보자산목록.xlsx';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(err){showToast(err.message);}finally{btn.disabled=false;}};
-  setInterval(()=>{if(document.hidden)return;if($('page-security-checks').classList.contains('active'))checks(true);if($('page-security').classList.contains('active')&&!nvd)advisories(true);},30000);
+  setInterval(()=>{if(document.hidden)return;if($('page-security-checks').classList.contains('active'))checks(true);if($('page-security').classList.contains('active'))advisories(true);},30000);
   async function deletedAgents(){
     $('ops-deleted-agents').hidden=!isAdminUser();
     if(!isAdminUser())return;

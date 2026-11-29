@@ -1,6 +1,8 @@
 """Loopback-only preview, synthetic data. No production Agent, collectors or credentials."""
 import argparse
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, ExitStack
+from dataclasses import replace
+from unittest.mock import AsyncMock, patch
 import sys
 from pathlib import Path
 
@@ -9,8 +11,8 @@ sys.path[:0]=[str(ROOT/'backend'),str(ROOT/'tests')]
 import uvicorn
 import preview_security_search as base
 from test_operations import OperationsApiTests,RSS,CSV
-from api import check_job_routes,advisory_routes,asset_routes,routes,check_pdf_routes
-from security.advisories import parse_rss,save_advisories
+from api import check_job_routes,advisory_routes,asset_routes,routes,check_export_routes
+from security.advisories import parse_rss,save_advisories,KisaRssProvider
 from security.check_reports import save_report
 
 fixture=OperationsApiTests()
@@ -19,6 +21,11 @@ fixture=OperationsApiTests()
 @asynccontextmanager
 async def lifespan(app):
     await fixture.asyncSetUp()
+    sandbox = ExitStack()
+    sandbox.enter_context(patch.object(advisory_routes, 'settings', replace(advisory_routes.settings,
+        ADVISORY_SYNC_ENABLED=False, ADVISORY_SYNC_INTERVAL=900)))
+    sandbox.enter_context(patch.object(advisory_routes, '_config_yaml_path', return_value=Path(fixture.temp.name)/'preview-config.yaml'))
+    sandbox.enter_context(patch.object(KisaRssProvider, 'fetch', AsyncMock(return_value=parse_rss(RSS))))
     try:
         async with fixture.pool.acquire() as conn:
             await save_advisories(conn,parse_rss(RSS))
@@ -32,22 +39,23 @@ async def lifespan(app):
             base.DEVICES=[dict(r) for r in await conn.fetch('SELECT id,name,type,host(ip_address) AS ip_address,os_version,snmp_version FROM devices')]
         yield
     finally:
+        sandbox.close()
         await fixture.asyncTearDown()
 
 
 original_index=base.index
 async def index(role='admin',view='security'):
     html=await original_index(role,view)
-    return html.replace('<h1>보안 업데이트 권고</h1>','<h1>보안 업데이트 권고 <small>샘플 · 로컬 미리보기</small></h1>')
+    return html.replace('<title>', '<title>[Synthetic preview] ')
 
 
-base.preview.router.routes=[r for r in base.preview.router.routes if r.path not in ('/','/api/devices')]
+base.preview.router.routes=[r for r in base.preview.router.routes if r.path not in ('/','/api/devices','/api/security/advisories')]
 base.preview.add_api_route('/',index,response_class=base.HTMLResponse)
 base.preview.router.lifespan_context=lifespan
 base.preview.include_router(check_job_routes.router)
 base.preview.include_router(advisory_routes.router)
 base.preview.include_router(asset_routes.router)
-base.preview.include_router(check_pdf_routes.router)
+base.preview.include_router(check_export_routes.router)
 
 @base.preview.get('/api/security/checks/runs')
 async def runs(): return []

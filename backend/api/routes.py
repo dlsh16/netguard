@@ -592,85 +592,23 @@ async def delete_event(event_id: int):
 
 
 # ===== SECURITY =====
-async def _security_inventory():
-    from database import get_db_pool
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        rows = await conn.fetch("SELECT id, name, ip_address, type, os_version, location FROM devices WHERE enabled=TRUE")
-        completed_rows = await conn.fetch("SELECT cve_id FROM cve_completions")
-    return [dict(r) for r in rows], {r["cve_id"] for r in completed_rows}
-
-
-@router.get("/security/search", summary="Search local CVEs and associated assets")
-async def search_security(
-    q: str = Query("", max_length=500), scope: str = "affected", view: str = "assets",
-    severity: str = "", device_type: str = "", asset_id: Optional[int] = None,
-    status: str = "open", min_cvss: float = Query(0, ge=0, le=10),
-    max_cvss: float = Query(10, ge=0, le=10), sort: str = "score",
-    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
-):
-    from app import cve_checker
-    if cve_checker is None:
-        raise HTTPException(503, "취약점 검색 엔진이 준비되지 않았습니다.")
-    devices, completed = await _security_inventory()
-    try:
-        return await asyncio.to_thread(
-            cve_checker.search, devices, completed, q=q, scope=scope, view=view,
-            severity=severity, device_type=device_type, asset_id=asset_id, status=status,
-            min_cvss=min_cvss, max_cvss=max_cvss, sort=sort, page=page, page_size=page_size,
-        )
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-
-
-@router.get("/security/cves", summary="CVE summary across all devices")
-async def get_cves():
-    from app import cve_checker
-    devices, completed_cve_ids = await _security_inventory()
-    if cve_checker:
-        return await asyncio.to_thread(cve_checker.get_summary, devices, completed_cve_ids)
-    return {"total": 0, "counts": {}, "items": []}
-
-
-@router.get("/security/cves/{cve_id}", summary="CVE detail")
-async def get_cve_detail(cve_id: str):
-    from app import cve_checker
-    if not cve_checker:
-        raise HTTPException(503, "취약점 검색 엔진이 준비되지 않았습니다.")
-    devices, completed = await _security_inventory()
-    item = await asyncio.to_thread(cve_checker.get_detail, cve_id, devices, completed)
-    if not item:
-        raise HTTPException(404, f"{cve_id} not found")
-    return {**item, 'id': item['cve_id'], 'score': item['cvss'], 'desc': item['description']}
+@router.get('/security/search', deprecated=True)
+@router.get('/security/cves', deprecated=True)
+@router.get('/security/cves/{cve_id}', deprecated=True)
+async def retired_nvd(cve_id: Optional[str] = None):
+    raise HTTPException(410, '로컬 NVD 기능은 종료되었습니다. 보안 업데이트 권고 RSS를 이용하세요.')
 
 
 @router.post("/security/cves/{cve_id}/complete", summary="Mark CVE as completed")
 async def complete_cve(cve_id: str, request: Request):
     _require_admin(request)
-    detail = await get_cve_detail(cve_id)
-    cve_id = detail['cve_id']
-    from database import get_db_pool
-
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("""
-            INSERT INTO cve_completions (cve_id)
-            VALUES ($1)
-            ON CONFLICT (cve_id) DO UPDATE
-            SET completed_at = NOW()
-        """, cve_id)
-    return {"status": "ok", "cve_id": cve_id}
+    return await retired_nvd(cve_id)
 
 
 @router.delete("/security/cves/{cve_id}/complete", summary="Reopen a completed CVE")
 async def reopen_cve(cve_id: str, request: Request):
     _require_admin(request)
-    detail = await get_cve_detail(cve_id)
-    from database import get_db_pool
-    pool = await get_db_pool()
-    async with pool.acquire() as conn:
-        await conn.execute("DELETE FROM cve_completions WHERE cve_id=$1", detail['cve_id'])
-    return {"status": "ok", "cve_id": detail['cve_id']}
+    return await retired_nvd(cve_id)
 
 
 # ===== SCRIPT CHECK RESULTS =====
@@ -802,13 +740,13 @@ async def upload_check_report(
     os_type: Optional[str] = Form(None),
 ):
     _require_admin(request)
-    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 서버 점검을 이용하세요.')
+    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 점검 메뉴를 이용하세요.')
 
 
 @router.post("/security/checks/reports/json", summary="Upload a base64 report")
 async def upload_check_report_json(payload: CheckReportImport, request: Request):
     _require_admin(request)
-    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 서버 점검을 이용하세요.')
+    raise HTTPException(410, '수동 파일 업로드는 종료되었습니다. 점검 메뉴를 이용하세요.')
 
 
 @router.get("/security/checks/files/{file_id}/download", summary="Download an imported report file")

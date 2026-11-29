@@ -1,12 +1,72 @@
 import asyncio
 import re
+import os
+import stat
+import tempfile
+import logging
+import yaml
 from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from config import settings
 from database import get_db_pool
-from api.routes import _require_admin
-from security.advisories import families, match_reason, parse_rss, save_advisories, sync_advisories, MAX_FEED
+from api.routes import _require_admin, _config_yaml_path
+from security.advisories import families, match_reason, parse_rss, save_advisories, sync_advisories, sync_interval, sync_changed, MAX_FEED
 
 router = APIRouter(prefix='/api/security/advisories',tags=['advisories'])
+logger = logging.getLogger('netguard.advisories')
+
+
+def settings_locked():
+    return any(key in os.environ for key in ('NETGUARD_ADVISORY_SYNC_ENABLED', 'NETGUARD_ADVISORY_SYNC_INTERVAL'))
+
+
+class SyncSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    enabled: StrictBool
+    interval_seconds: int = Field(ge=300, le=86400, strict=True)
+
+
+@router.post('/settings')
+async def update_sync_settings(payload: SyncSettings, request: Request):
+    _require_admin(request)
+    if settings_locked():
+        raise HTTPException(409, '서비스 환경변수에서 RSS 동기화 설정을 관리하고 있습니다.')
+    path, temporary = _config_yaml_path(), None
+    try:
+        if path.exists():
+            with path.open(encoding='utf-8-sig') as source:
+                data = yaml.safe_load(source) or {}
+        else:
+            data = {}
+        if not isinstance(data, dict):
+            raise ValueError('Configuration must be a mapping')
+        data.update(advisory_sync_enabled=payload.enabled, advisory_sync_interval=payload.interval_seconds)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as target:
+            temporary = target.name
+            os.chmod(temporary, mode)
+            yaml.safe_dump(data, target, allow_unicode=True, sort_keys=False)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        logger.error('RSS settings persistence failed: %s', type(exc).__name__)
+        raise HTTPException(500, 'RSS 설정을 저장하지 못했습니다. config 폴더의 서비스 계정 쓰기 권한과 YAML을 확인하세요. 기존 설정은 유지됩니다.') from None
+    finally:
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                logger.error('Could not remove temporary RSS configuration file; check config directory permissions')
+    settings.ADVISORY_SYNC_ENABLED = payload.enabled
+    settings.ADVISORY_SYNC_INTERVAL = payload.interval_seconds
+    sync_changed.set()
+    logger.info('RSS settings saved: automatic=%s interval_seconds=%s', payload.enabled, payload.interval_seconds)
+    return {'automatic': payload.enabled, 'interval_seconds': payload.interval_seconds, 'settings_locked': False}
 
 
 @router.get('')
@@ -70,7 +130,7 @@ async def search_advisories(q: str = Query('',max_length=200), page: int = Query
         return result
     items = await asyncio.to_thread(match)
     return dict(items=items,total=total,page=page,page_size=page_size,sync=dict(status) if status else None,
-                automatic=settings.ADVISORY_SYNC_ENABLED,interval_seconds=max(300,settings.ADVISORY_SYNC_INTERVAL))
+                automatic=settings.ADVISORY_SYNC_ENABLED,interval_seconds=sync_interval(settings),settings_locked=settings_locked())
 
 
 @router.post('/sync')

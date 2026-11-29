@@ -54,11 +54,12 @@ class Settings:
     ENV_TEMP_SCALE: float = 1.0
     ENV_HUMIDITY_SCALE: float = 1.0
 
-    # CVE / NVD
+    # Legacy offline CLI compatibility only; the application no longer starts NVD.
     NVD_CACHE_DIR: str = "data/nvd_cache"
     CVE_CHECK_INTERVAL: int = 3600  # seconds
-    ADVISORY_SYNC_ENABLED: bool = False  # Enable only where approved internet egress is available.
-    ADVISORY_SYNC_INTERVAL: int = 900
+    # Security advisory RSS
+    ADVISORY_SYNC_ENABLED: bool = True  # Explicit offline configuration still takes precedence.
+    ADVISORY_SYNC_INTERVAL: int = 300
     ADVISORY_PROVIDER: str = 'kisa-rss'
 
     # Thresholds (defaults — overridable per-device in DB)

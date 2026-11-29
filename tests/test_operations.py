@@ -20,7 +20,7 @@ sys.path.insert(0,str(ROOT/'backend'))
 import asyncpg
 import httpx
 from fastapi import FastAPI, Request
-from api import check_job_routes, advisory_routes, asset_routes, routes, agent_routes, check_pdf_routes
+from api import check_job_routes, advisory_routes, asset_routes, routes, agent_routes, check_export_routes
 from operations_schema import init_operations_schema
 from security import check_reports
 from security.advisories import parse_rss, match_reason, save_advisories
@@ -117,7 +117,7 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             await init_agent_identity_schema(c)
             await init_operations_schema(c)
             await init_operations_schema(c)
-        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes,agent_routes,check_pdf_routes)]
+        self.patches=[patch.object(module,'get_db_pool',AsyncMock(return_value=self.pool)) for module in (check_job_routes,advisory_routes,asset_routes,agent_routes,check_export_routes)]
         for p in self.patches:p.start()
         self.temp=tempfile.TemporaryDirectory()
         p=patch.object(check_reports,'REPORT_STORAGE_DIR',Path(self.temp.name));p.start();self.patches.append(p)
@@ -128,7 +128,7 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             return await call_next(request)
         app.include_router(check_job_routes.router);app.include_router(advisory_routes.router);app.include_router(asset_routes.router)
         app.include_router(agent_routes.router)
-        app.include_router(check_pdf_routes.router)
+        app.include_router(check_export_routes.router)
         app.add_api_route('/api/security/checks/reports',routes.upload_check_report,methods=['POST'])
         app.add_api_route('/api/security/checks/reports/json',routes.upload_check_report_json,methods=['POST'])
         self.client=httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test')
@@ -150,24 +150,32 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status_code, 409)
         self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM agent_check_jobs'), 0)
 
-    async def test_pdf_download_for_operator_snapshot_and_http_errors(self):
-        from pypdf import PdfReader
+    async def test_html_download_for_operator_snapshot_and_http_errors(self):
         async with self.pool.acquire() as conn:
             run = await check_reports.save_report(conn, 'remote_security_1.csv', CSV,
                 {'device_id':1, 'hostname':'점검 당시 서버', 'ip_address':'192.0.2.1', 'os_type':'Linux', 'run_type':'security'})
         await self.pool.execute("UPDATE devices SET name='changed' WHERE id=1")
-        result = await self.client.get('/api/security/checks/runs/{}/pdf'.format(run['id']), headers={'X-Test-Role':'operator'})
+        result = await self.client.get('/api/security/checks/runs/{}/html'.format(run['id']), headers={'X-Test-Role':'operator'})
         self.assertEqual(result.status_code, 200, result.text[:100] if result.status_code!=200 else '')
-        self.assertEqual(result.headers['content-type'], 'application/pdf')
+        self.assertEqual(result.headers['content-type'], 'text/html; charset=utf-8')
         self.assertEqual(result.headers['cache-control'], 'no-store')
         self.assertIn('attachment;', result.headers['content-disposition'])
-        text = ''.join(p.extract_text() for p in PdfReader(BytesIO(result.content)).pages)
+        self.assertIn('.html', result.headers['content-disposition'])
+        self.assertIn("filename*=UTF-8''", result.headers['content-disposition'])
+        self.assertEqual(result.headers['x-content-type-options'], 'nosniff')
+        self.assertIn("default-src 'none'", result.headers['content-security-policy'])
+        self.assertIn('sandbox allow-scripts', result.headers['content-security-policy'])
+        text = result.text
         self.assertIn('점검 당시 서버', text)
         self.assertIn('취약점 점검', text)
         self.assertIn('권한 점검', text)
-        self.assertEqual((await self.client.get('/api/security/checks/runs/999999/pdf')).status_code, 404)
-        async with check_pdf_routes._render_slot:
-            self.assertEqual((await self.client.get('/api/security/checks/runs/{}/pdf'.format(run['id']))).status_code, 429)
+        self.assertNotIn('changed', text)
+        self.assertEqual((await self.client.get('/api/security/checks/runs/999999/html')).status_code, 404)
+        self.assertEqual((await self.client.get('/api/security/checks/runs/{}/pdf'.format(run['id']))).status_code, 410)
+        async with check_export_routes._render_slot:
+            busy = await self.client.get('/api/security/checks/runs/{}/html'.format(run['id']))
+            self.assertEqual(busy.status_code, 429)
+            self.assertEqual(busy.headers['retry-after'], '5')
 
     async def enroll(self,device=1):
         r=await self.client.post('/api/security/checks/agents/{}/enroll'.format(device))
@@ -259,6 +267,21 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.json()['items'][0]['matches'][0]['server_name'],'서버 A')
         self.assertEqual((await self.client.post('/api/security/advisories/import',files={'file':('rss.xml',b'<html>error</html>')})).status_code,400)
         self.assertEqual((await self.client.get('/api/security/advisories')).json()['total'],1)
+
+    async def test_rss_network_failure_preserves_last_success_and_advisories(self):
+        from security.advisories import KisaRssProvider
+        async with self.pool.acquire() as conn:
+            await save_advisories(conn, parse_rss(RSS))
+            before = await conn.fetchrow("SELECT * FROM advisory_sync WHERE provider='kisa-rss'")
+        with patch.object(KisaRssProvider, 'fetch', AsyncMock(side_effect=OSError('fixture network unavailable'))):
+            result = await self.client.post('/api/security/advisories/sync')
+        self.assertEqual(result.status_code, 502)
+        after = await self.pool.fetchrow("SELECT * FROM advisory_sync WHERE provider='kisa-rss'")
+        self.assertEqual(after['succeeded_at'], before['succeeded_at'])
+        self.assertEqual(after['item_count'], before['item_count'])
+        self.assertGreaterEqual(after['attempted_at'], before['attempted_at'])
+        self.assertIn('fixture network unavailable', after['error'])
+        self.assertEqual(await self.pool.fetchval('SELECT count(*) FROM security_advisories'), 1)
 
     async def test_advisory_candidates_one_row_per_name_and_ip(self):
         async with self.pool.acquire() as c:
