@@ -1,5 +1,5 @@
 # NetGuard Agent - Windows Install Script
-# Version: 1.2.69 (2026-11-29) - runtime and package preflight
+# Installer version: 1.2.71 (2026-11-29) - validate complete existing configuration
 # Run: install.bat
 
 param([switch]$CheckOnly,[switch]$Update)
@@ -178,7 +178,7 @@ if (-not (Test-IsAdmin)) {
 }
 
 Write-Host ""
-Write-Step "NetGuard Agent Windows Install 1.2.69"
+Write-Step "NetGuard Agent Windows Install 1.2.71"
 Write-Host ""
 
 Assert-AgentInstallPath $InstallDir
@@ -188,7 +188,7 @@ $updating = Test-Path -LiteralPath $existingConfigPath
 if ($Update -and -not $updating) { throw 'No installed Agent configuration found.' }
 $config = @{}
 if ($updating) {
-    $previousConfig = Get-Content -LiteralPath $existingConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $previousConfig = Read-AgentInstallConfig -Path $existingConfigPath
     foreach ($property in $previousConfig.PSObject.Properties) { $config[$property.Name]=$property.Value }
     Write-Step 'Existing Agent detected: settings and identity will be preserved.'
 } else {

@@ -13,7 +13,7 @@ $os = Get-WmiObject Win32_OperatingSystem -ErrorAction Stop
 Write-Host ('[NetGuard-Agent] OS: ' + $os.Caption + ' / ' + $os.Version + ' / SP' + $os.ServicePackMajorVersion)
 $required = @('install.ps1', 'netguard_agent.ps1', 'netguard_agent.py', 'software_inventory.ps1', 'software_inventory.py',
     'restart_agent.ps1', 'restart_agent.bat', 'start_agent_background.ps1', 'start_agent_background.bat',
-    'check_agent_environment.ps1', 'windows_agent_common.ps1','agent_lifecycle.ps1','uninstall_agent.ps1','uninstall_agent.bat','remote_checks.ps1','remote_checks.py')
+    'check_agent_environment.ps1', 'windows_agent_common.ps1','agent_lifecycle.ps1','uninstall_agent.ps1','uninstall_agent.bat','manage_agent_config.ps1','remote_checks.ps1','remote_checks.py')
 foreach ($name in $required) {
     $path = Join-Path $sourceDir $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required package file missing: $name" }
@@ -24,6 +24,16 @@ foreach ($name in $required) {
     }
 }
 Write-Host '[NetGuard-Agent] Package syntax OK.'
+. (Join-Path $sourceDir 'agent_lifecycle.ps1')
+if (Test-AgentAdministrator) {
+    $installedConfig='C:\NetGuard-Agent\agent_config.json'
+    if (Test-Path -LiteralPath $installedConfig -ErrorAction Stop) {
+        $null=Read-AgentInstallConfig -Path $installedConfig
+        Write-Host '[NetGuard-Agent] Installed configuration JSON and required fields OK.'
+    }
+} else {
+    Write-Host '[NetGuard-Agent] Installed configuration requires administrator validation before installation changes.'
+}
 Write-Host ('[NetGuard-Agent] IPv4: ' + (Get-AgentIPv4))
 if (-not (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
     Write-Host '[NetGuard-Agent] ScheduledTasks module unavailable; COM query and schtasks registration fallback will be used.'

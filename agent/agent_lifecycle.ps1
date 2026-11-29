@@ -28,6 +28,28 @@ function Start-AgentUninstallElevated {
     }
 }
 
+function ConvertFrom-AgentConfigJson {
+    param([string]$Json,[string]$Path)
+    try { $config=ConvertFrom-Json -InputObject $Json -ErrorAction Stop }
+    catch { throw "Invalid JSON in $Path. Restore the full configuration from a trusted backup. No Agent files changed. Raw JSON is not printed because it may contain credentials." }
+    if ($null -eq $config -or $config -isnot [pscustomobject]) { throw "Configuration must be a JSON object: $Path" }
+    foreach ($name in @('server_url','api_key')) {
+        if ($config.$name -isnot [string] -or [string]::IsNullOrWhiteSpace($config.$name)) {
+            throw "Incomplete configuration: missing $name in $Path. A remote_checks fragment is not a complete Agent configuration."
+        }
+    }
+    $interval=0
+    if (-not [int]::TryParse([string]$config.interval,[ref]$interval) -or $interval -lt 1) { throw "Invalid or missing interval in $Path" }
+    return $config
+}
+
+function Read-AgentInstallConfig {
+    param([string]$Path)
+    try { $json=Get-Content -LiteralPath $Path -Raw -Encoding UTF8 -ErrorAction Stop }
+    catch { throw "Cannot read Agent configuration: $Path. Check file existence and administrator permissions." }
+    return ConvertFrom-AgentConfigJson -Json $json -Path $Path
+}
+
 function New-AgentRemoteSettings {
     param($Existing)
     if ($Existing -and $Existing.token) {
@@ -62,7 +84,7 @@ function Get-AgentManagedFiles {
     @('netguard_agent.py','netguard_agent.ps1','software_inventory.py','software_inventory.ps1',
       'remote_checks.py','remote_checks.ps1','windows_agent_common.ps1','agent_lifecycle.ps1',
       'restart_agent.ps1','restart_agent.bat','start_agent_background.ps1','start_agent_background.bat',
-      'uninstall_agent.ps1','uninstall_agent.bat','check_scripts/CVE_Check.ps1','check_scripts/Maintenance_Windows.ps1')
+      'uninstall_agent.ps1','uninstall_agent.bat','manage_agent_config.ps1','check_scripts/CVE_Check.ps1','check_scripts/Maintenance_Windows.ps1')
 }
 
 function Stop-AgentInstallation {

@@ -1,5 +1,6 @@
 """Read-only Windows installer checks; never installs or restarts a real agent."""
 import base64
+import json
 import os
 from pathlib import Path
 import shutil
@@ -99,6 +100,70 @@ class AgentInstallerTests(unittest.TestCase):
         Write-Output 'PASS'
         """)
         self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+
+    def test_config_validation_preserves_fields_and_redacts_parse_errors(self):
+        path=self.folder/'fixture_config.json'
+        valid={'server_url':'http://192.0.2.1:8000','api_key':'SECRET_SENTINEL_CONFIG','interval':60,
+               'hostname':'fixture-server','agent_id':'a'*64,'custom':{'preserve':True}}
+        helper=str(self.folder/'agent_lifecycle.ps1').replace("'","''")
+        quoted=str(path).replace("'","''")
+        path.write_text(json.dumps(valid),encoding='utf-8-sig')
+        result=self.powershell(". '"+helper+"'; $cfg=Read-AgentInstallConfig '"+quoted+"'; if ($cfg.agent_id -ne ('a'*64) -or -not $cfg.custom.preserve) {throw 'Fields changed'}; 'PASS'")
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+        for invalid in ('{"api_key":"SECRET_SENTINEL_CONFIG",','{"remote_checks":{"enabled":true,"token":"SECRET_SENTINEL_CONFIG"}}','[]','null','42'):
+            path.write_text(invalid,encoding='utf-8')
+            result=self.powershell(". '"+helper+"'; $null=Read-AgentInstallConfig '"+quoted+"'")
+            self.assertNotEqual(result.returncode,0)
+            self.assertNotIn(b'SECRET_SENTINEL_CONFIG',result.stderr+result.stdout)
+            self.assertEqual(path.read_text(encoding='utf-8'),invalid)
+
+    def test_config_manager_restores_only_selected_backup_and_merges_key(self):
+        live=self.folder/'installed'; live.mkdir()
+        config=live/'agent_config.json'; config.write_text('{broken-live',encoding='ascii')
+        selected=self.folder/'selected.json'
+        original={'server_url':'http://192.0.2.1:8000','api_key':'fixture','interval':90,'hostname':'fixture-server',
+                  'agent_id':'a'*64,'report_ip':'192.0.2.20','custom':{'keep':True}}
+        selected.write_text(json.dumps(original),encoding='utf-8')
+        saved=self.folder/'preserved.json'
+        script=self.folder/'manage_agent_config.ps1'
+        literal=lambda p:str(p).replace("'","''")
+        script.write_text(script.read_text(encoding='utf-8').replace("$folder='C:\\NetGuard-Agent'","$folder='"+literal(live)+"'"),encoding='utf-8-sig')
+        with (self.folder/'agent_lifecycle.ps1').open('a',encoding='utf-8') as file:
+            file.write("\nfunction Test-AgentAdministrator { return $true }\n"
+                       "function Assert-AgentInstallPath { param($Path) if($Path -ne '"+literal(live)+"'){throw 'Unsafe fixture target'} }\n"
+                       "function Backup-AgentInstallation { param($Path) Copy-Item -LiteralPath (Join-Path $Path 'agent_config.json') -Destination '"+literal(saved)+"'; return 'fixture-backup' }\n"
+                       "function Read-Host { param($Prompt,[switch]$AsSecureString) if($AsSecureString){$s=New-Object Security.SecureString;1..64 | ForEach-Object {$s.AppendChar([char]'f')};return $s};return 'RESTORE' }\n")
+        # Mark the helper as UTF-8 for Korean fixture paths under Windows PowerShell 5.1.
+        helper=self.folder/'agent_lifecycle.ps1'
+        helper.write_text(helper.read_text(encoding='utf-8-sig'),encoding='utf-8-sig')
+        result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(script),'-BackupPath',str(selected),'-SetRemoteKey'],capture_output=True,timeout=30)
+        self.assertEqual(result.returncode,0,result.stderr.decode(errors='replace'))
+        restored=json.loads(config.read_text(encoding='utf-8-sig'))
+        self.assertEqual(restored.pop('remote_checks'),{'enabled':True,'token':'f'*64})
+        self.assertEqual(restored,original)
+        self.assertEqual(saved.read_text(encoding='utf-8'),'{broken-live')
+        self.assertNotIn(b'f'*64,result.stdout+result.stderr)
+        before=config.read_bytes()
+        selected.write_text('{bad-backup',encoding='ascii')
+        result=subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-File',str(script),'-BackupPath',str(selected)],capture_output=True,timeout=30)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(config.read_bytes(),before)
+
+    def test_admin_preflight_rejects_broken_installed_config_before_success(self):
+        path=self.folder/'installed_config.json'
+        literal=str(path).replace("'","''")
+        preflight=self.folder/'check_agent_environment.ps1'
+        source=preflight.read_text(encoding='utf-8-sig').replace("$installedConfig='C:\\NetGuard-Agent\\agent_config.json'","$installedConfig='"+literal+"'")
+        preflight.write_text(source,encoding='utf-8-sig')
+        with (self.folder/'agent_lifecycle.ps1').open('a',encoding='ascii') as file:
+            file.write('\nfunction Test-AgentAdministrator { return $true }\n')
+        for raw in ('{"api_key":"SECRET_SENTINEL_CONFIG",','{"remote_checks":{"token":"SECRET_SENTINEL_CONFIG"}}'):
+            path.write_text(raw,encoding='ascii')
+            result=self.batch()
+            self.assertNotEqual(result.returncode,0)
+            self.assertNotIn(b'Preflight passed',result.stdout)
+            self.assertNotIn(b'SECRET_SENTINEL_CONFIG',result.stderr+result.stdout)
+            self.assertEqual(path.read_text(encoding='ascii'),raw)
 
     def test_uninstall_elevation_preserves_path_switches_and_child_exit(self):
         helper=str(self.folder/'agent_lifecycle.ps1').replace("'","''")
