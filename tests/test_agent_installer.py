@@ -270,6 +270,133 @@ class AgentInstallerTests(unittest.TestCase):
         result = self.powershell("$task = Get-AgentTask ('NetGuard-Nonexistent-Test-' + [Guid]::NewGuid()); if ($null -ne $task) { throw 'Unexpected task' }; Write-Output 'PASS'")
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
+    def startup_fixture(self):
+        folder = self.folder / 'installed'
+        folder.mkdir()
+        (folder / 'agent_config.json').write_text(json.dumps({
+            'server_url': 'http://192.0.2.1:8000', 'api_key': 'SECRET_SENTINEL_CONFIG', 'interval': 60,
+        }), encoding='utf-8')
+        (folder / 'agent.log').write_text('original log\n', encoding='ascii')
+        return folder
+
+    def lifecycle_source(self):
+        return ". '" + str(self.folder / 'agent_lifecycle.ps1').replace("'", "''") + "'; "
+
+    def test_startup_access_preserves_contents_and_rejects_encryption_and_acl(self):
+        folder = self.startup_fixture()
+        quoted = str(folder).replace("'", "''")
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}
+        # ACLs are simulated; do not change this PC's files/permissions or services.
+        acl_mock = r'''
+        function Get-Acl {
+            $acl = New-Object Security.AccessControl.DirectorySecurity
+            foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+                $identity = New-Object Security.Principal.SecurityIdentifier($sid)
+                $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($identity, 'FullControl', 'Allow')))
+            }
+            return $acl
+        }
+        '''
+        result = self.powershell(self.lifecycle_source() + acl_mock + "Assert-AgentStartupAccess '" + quoted + "'; 'PASS'")
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()})
+        result = self.powershell(self.lifecycle_source() + "function Get-Item { [pscustomobject]@{Attributes=[IO.FileAttributes]::Encrypted} }; Assert-AgentStartupAccess '" + quoted + "'")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'EFS-encrypted', result.stderr)
+        result = self.powershell(self.lifecycle_source() + "function Get-Acl { New-Object Security.AccessControl.DirectorySecurity }; Assert-AgentStartupAccess '" + quoted + "'")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'FullControl is missing', result.stderr)
+        for invalid in ('{"api_key":"SECRET_SENTINEL_CONFIG",', '{"remote_checks":{}}'):
+            (folder / 'agent_config.json').write_text(invalid, encoding='ascii')
+            result = self.powershell(self.lifecycle_source() + acl_mock + "Assert-AgentStartupAccess '" + quoted + "'")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn(b'SECRET_SENTINEL_CONFIG', result.stderr + result.stdout)
+
+    def test_log_verification_fails_on_stale_missing_or_locked_log(self):
+        folder = self.startup_fixture()
+        quoted = str(folder).replace("'", "''")
+        code = "function Start-Sleep {} ; $folder='" + quoted + "'; " + r'''
+        if ((Format-AgentTaskResult 267009) -notmatch 'delivery is not verified') { throw 'Running treated as delivery' }
+        $log = Join-Path $folder 'agent.log'
+        Wait-AgentLogActivity $folder ([datetime]'2000-01-01') -TimeoutSeconds 5
+        $failed=$false
+        try { Wait-AgentLogActivity $folder ([datetime]'2099-01-01') -TimeoutSeconds 5 } catch { $failed=$true }
+        if (-not $failed) { throw 'Stale log accepted' }
+        $lock=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None)
+        try {
+            $failed=$false
+            try { Wait-AgentLogActivity $folder ([datetime]'2000-01-01') -TimeoutSeconds 5 } catch { $failed=$true }
+            if (-not $failed) { throw 'Unreadable log accepted' }
+        } finally { $lock.Dispose() }
+        Remove-Item -LiteralPath $log
+        $failed=$false
+        try { Wait-AgentLogActivity $folder ([datetime]'2000-01-01') -TimeoutSeconds 5 } catch { $failed=$true }
+        if (-not $failed) { throw 'Missing log accepted' }
+        'PASS'
+        '''
+        result = self.powershell(code)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    def test_launchers_fail_before_task_changes_on_failed_preflight(self):
+        with (self.folder / 'agent_lifecycle.ps1').open('a', encoding='ascii') as file:
+            file.write("\nfunction Test-AgentAdministrator { return $true }\n"
+                       "function Assert-AgentStartupAccess { throw 'FIXTURE-PREFLIGHT-FAILED' }\n"
+                       "function Test-Path { return $true }\n"
+                       "function Get-Service { throw 'MUTATION-REACHED' }\n"
+                       "function Get-AgentTask { throw 'MUTATION-REACHED' }\n")
+        for name in ('restart_agent.ps1', 'start_agent_background.ps1'):
+            result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(self.folder / name)], capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b'FIXTURE-PREFLIGHT-FAILED', result.stderr)
+            self.assertNotIn(b'MUTATION-REACHED', result.stderr + result.stdout)
+
+    def test_background_launcher_reports_nonzero_when_running_but_no_log_activity(self):
+        folder = self.startup_fixture()
+        launcher = self.folder / 'start_agent_background.ps1'
+        launcher.write_text(launcher.read_text(encoding='utf-8-sig').replace('C:\\NetGuard-Agent', str(folder)), encoding='utf-8-sig')
+        with (self.folder / 'agent_lifecycle.ps1').open('a', encoding='ascii') as file:
+            file.write("\nfunction Test-AgentAdministrator { return $true }\n"
+                       "function Assert-AgentStartupAccess {}\n"
+                       "function Get-Service { [pscustomobject]@{Status='Running'} }\n"
+                       "function Disable-AgentServiceDuplicateTask {}\n"
+                       "function Start-Sleep {}\n"
+                       "function Wait-AgentLogActivity { throw 'FIXTURE-NO-LOG-ACTIVITY' }\n")
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(launcher)], capture_output=True, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'FIXTURE-NO-LOG-ACTIVITY', result.stderr)
+        self.assertIn(b'Service already running', result.stdout)
+
+    def test_launcher_elevation_preserves_flags_and_propagates_failure(self):
+        result = self.powershell(self.lifecycle_source() + r'''
+        function Start-Process {
+            param($FilePath,$Verb,$ArgumentList,$WindowStyle,[switch]$Wait,[switch]$PassThru,$ErrorAction)
+            if ($Verb -ne 'RunAs' -or $WindowStyle -ne 'Hidden' -or -not $Wait -or -not $PassThru) { throw 'Bad elevation' }
+            if ($ArgumentList[4] -ne '"C:\fixture with spaces\launcher.ps1"' -or $ArgumentList -notcontains '-Elevated' -or $ArgumentList -notcontains '-Restart') { throw 'Options lost' }
+            [pscustomobject]@{ExitCode=23}
+        }
+        if ((Start-AgentLauncherElevated 'C:\fixture with spaces\launcher.ps1' @('-Restart')) -ne 23) { throw 'Exit lost' }
+        function Start-Process { throw 'cancelled' }
+        if ((Start-AgentLauncherElevated 'C:\fixture\launcher.ps1') -ne 1) { throw 'Cancellation lost' }
+        'PASS'
+        ''')
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        with (self.folder / 'agent_lifecycle.ps1').open('a', encoding='ascii') as file:
+            file.write("\nfunction Test-AgentAdministrator { return $false }\n"
+                       "function Start-AgentLauncherElevated { return 23 }\n"
+                       "function Assert-AgentStartupAccess { throw 'MUTATION-REACHED' }\n")
+        for name in ('restart_agent.ps1', 'start_agent_background.ps1'):
+            for flags, expected in (([], 23), (['-Elevated'], 1)):
+                result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-File', str(self.folder / name)] + flags, capture_output=True, timeout=30)
+                self.assertEqual(result.returncode, expected, result.stderr.decode(errors='replace'))
+                self.assertNotIn(b'MUTATION-REACHED', result.stderr + result.stdout)
+
+    def test_launcher_batch_files_propagate_child_failure(self):
+        for name in ('restart_agent', 'start_agent_background'):
+            (self.folder / (name + '.ps1')).write_text('exit 23\n', encoding='ascii')
+            command = '""' + str(self.folder / (name + '.bat')) + '""'
+            result = subprocess.run('cmd.exe /d /s /c ' + command, input=b'\n', capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 23, result.stderr.decode(errors='replace'))
+
     def test_com_state_stop_remove_and_permission_errors_with_fakes(self):
         result = self.powershell("""
         $script:stops=0; $script:deletes=0

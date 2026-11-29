@@ -2,9 +2,12 @@
 # Run as Administrator:
 #   powershell -ExecutionPolicy Bypass -File C:\NetGuard-Agent\restart_agent.ps1
 
+param([switch]$Elevated)
+
 $ErrorActionPreference = "Stop"
 . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'windows_agent_common.ps1')
 Assert-AgentRuntime
+. (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'agent_lifecycle.ps1')
 $ServiceName = "NetGuardAgent"
 $TaskName = "NetGuardAgent"
 $InstallDir = "C:\NetGuard-Agent"
@@ -109,20 +112,7 @@ function Start-AgentTask {
 
 function Test-AgentLogAdvanced {
     param([datetime]$Before)
-
-    $log = Join-Path $InstallDir "agent.log"
-    for ($i = 0; $i -lt 75; $i += 5) {
-        Start-Sleep -Seconds 5
-        if (Test-Path $log) {
-            $item = Get-Item $log
-            if ($item.LastWriteTime -gt $Before) {
-                Write-Step "Agent log updated: $($item.LastWriteTime)" "Green"
-                return $true
-            }
-        }
-    }
-    Write-Step "Agent log did not update within 75 seconds. Check agent.log/agent_stderr.log." "Yellow"
-    return $false
+    Wait-AgentLogActivity -InstallDir $InstallDir -Before $Before
 }
 
 function Invoke-EmbeddedRestart {
@@ -170,23 +160,22 @@ function Invoke-EmbeddedRestart {
 
     $info = Get-AgentTask -TaskName $TaskName
     if ($info) {
-        Write-Step "LastTaskResult: $($info.LastTaskResult)"
+        Write-Step "LastTaskResult: $(Format-AgentTaskResult $info.LastTaskResult)"
     }
     [void](Test-AgentLogAdvanced -Before $before)
 }
 
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
-if (-not $isAdmin) {
-    Start-Process powershell -Verb RunAs -ArgumentList "-NoExit -ExecutionPolicy Bypass -File `"$PSCommandPath`""
-    exit
+if (-not (Test-AgentAdministrator)) {
+    if ($Elevated) { throw 'Administrator approval did not provide an elevated token. Agent was not changed.' }
+    exit (Start-AgentLauncherElevated -ScriptPath $PSCommandPath)
 }
 
 if (-not (Test-Path $InstallDir)) {
     Write-Step "Install directory not found: $InstallDir" "Red"
     exit 1
 }
+
+Assert-AgentStartupAccess -InstallDir $InstallDir
 
 $bgStart = Join-Path $InstallDir "start_agent_background.ps1"
 if (Test-Path $bgStart) {
@@ -227,7 +216,7 @@ if ($svc) {
         Write-Step "Final task state: $($task.State)" $(if ($task.State -eq "Running") { "Green" } else { "Yellow" })
         $info = Get-AgentTask -TaskName $TaskName
         if ($info) {
-            Write-Step "Final LastTaskResult: $($info.LastTaskResult)"
+            Write-Step "Final LastTaskResult: $(Format-AgentTaskResult $info.LastTaskResult)"
         }
     }
 }

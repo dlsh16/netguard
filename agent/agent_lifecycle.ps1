@@ -50,6 +50,62 @@ function Read-AgentInstallConfig {
     return ConvertFrom-AgentConfigJson -Json $json -Path $Path
 }
 
+function Assert-AgentStartupAccess {
+    param([string]$InstallDir)
+    # Check without writing or changing ACLs, before stopping a service or task.
+    $configPath = Join-Path $InstallDir 'agent_config.json'
+    $logPath = Join-Path $InstallDir 'agent.log'
+    foreach ($path in @($InstallDir, $configPath, $logPath)) {
+        try {
+            if ($path -eq $logPath -and -not (Test-Path -LiteralPath $path -ErrorAction Stop)) { continue }
+            $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        } catch { throw "Cannot inspect Agent path: $path. Check administrator access. No service/task was changed." }
+        if ($item.Attributes -band [IO.FileAttributes]::Encrypted) {
+            throw "EFS-encrypted Agent path: $path. SYSTEM may not have the decryption key. No service/task was changed."
+        }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing redirected Agent path: $path. No service/task was changed."
+        }
+        try {
+            $rules = (Get-Acl -LiteralPath $path -ErrorAction Stop).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        } catch { throw "Cannot read Agent permissions: $path. Check file ownership/ACLs. No service/task was changed." }
+        foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
+            $full = @($rules | Where-Object {
+                $_.IdentityReference.Value -eq $sid -and $_.AccessControlType -eq 'Allow' -and
+                -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+                ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq [Security.AccessControl.FileSystemRights]::FullControl
+            })
+            if ($full.Count -eq 0) {
+                throw "Required SYSTEM/Administrators FullControl is missing: $path (SID $sid). Verify the Agent ACLs; no service/task was changed."
+            }
+        }
+        if (@($rules | Where-Object { $_.AccessControlType -eq 'Deny' -and
+            $_.IdentityReference.Value -in @('S-1-5-18','S-1-5-32-544','S-1-1-0','S-1-5-11') }).Count) {
+            throw "Agent ACL contains a deny rule affecting SYSTEM/Administrators: $path. Review it before starting. No service/task was changed."
+        }
+        if ($path -eq $logPath) {
+            try {
+                $stream = [IO.File]::Open($logPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::ReadWrite)
+                $stream.Dispose()
+            } catch { throw "Cannot read/write Agent log: $logPath. Check ACLs for SYSTEM/Administrators or an exclusive file lock. No service/task was changed." }
+        }
+    }
+    $null = Read-AgentInstallConfig -Path $configPath
+}
+
+function Start-AgentLauncherElevated {
+    param([string]$ScriptPath, [string[]]$Options = @())
+    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"{0}"' -f $ScriptPath), '-Elevated') + $Options
+    try {
+        $child = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs `
+            -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+        return $child.ExitCode
+    } catch {
+        Write-Warning 'Administrator approval failed or was cancelled. Agent was not changed. Run from an Administrator PowerShell window to see diagnostics.'
+        return 1
+    }
+}
+
 function New-AgentRemoteSettings {
     param($Existing)
     if ($Existing -and $Existing.token) {

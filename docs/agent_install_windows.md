@@ -1,5 +1,7 @@
 # NetGuard Agent - Windows 설치 매뉴얼
 
+> v1.2.72 / 2026-11-29: 기동 전 표준 SYSTEM/Administrators 권한·설정·로그 접근을 검사하고 로그 미갱신을 실패로 반환합니다. 기존 권한 오류를 먼저 [접근 권한 복구 절차](AGENT_LIFECYCLE_GUIDE.md#windows-파일-접근-권한-복구)로 확인한 뒤 새 패키지의 `agent\update_agent.bat`를 관리자 실행합니다. ACL/소유권 자동 변경은 없습니다. 중앙 서버/DB/Linux 변경은 없습니다.
+
 > v1.2.71 / 2026-11-29: 기존 설정 JSON/필수 필드를 설치 전 검증하고, 잘못된 JSON에 포함된 인증값을 오류 화면에 출력하지 않습니다. `manage_agent_config.ps1`로 정상 백업을 선택 복원하거나 연결키만 숨김 입력으로 변경할 수 있습니다. [설정 복구 절차](AGENT_LIFECYCLE_GUIDE.md#잘못된-json-설정-복구). 중앙 서버/DB/Linux Agent 변경은 없습니다.
 
 > v1.2.70 삭제 수정도 포함됩니다. 새 패키지의 `agent\uninstall_agent.bat` 실행 > UAC 승인 > `REMOVE` 입력 순서이며 삭제를 위한 재설치는 불필요합니다. [삭제 상세 절차](AGENT_LIFECYCLE_GUIDE.md#windows-agent).

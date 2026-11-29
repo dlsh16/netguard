@@ -210,6 +210,69 @@ sudo -u postgres psql -d netguard -c "SELECT d.id,d.name,host(d.ip_address) AS i
 
 원인 조치 후 Agent 원격 점검 연결을 확인하고 **새 취약점 점검**을 요청한다. 이미 만료된 작업은 자동 재실행되지 않는다. Agent를 삭제한 상태라면 실제 수집/점검이 필요할 때 먼저 재설치해야 한다. 다른 점검이 실행 중이면 무조건 재시작하지 말고 진행 상태부터 확인한다.
 
+## Windows 파일 접근 권한 복구
+
+2026-11-29 / v1.2.72: `LastTaskResult: 267009`는 `0x00041301 / SCHED_S_TASK_RUNNING`으로 작업 실행 중을 뜻하며 수집·전송 성공은 아니다([Microsoft 공식 코드](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-error-and-success-constants)). `agent.log`를 읽을 수 없거나 갱신되지 않으면 정상 기동을 확인한 것으로 처리하지 않는다.
+
+`Attributes=Archive`만 표시되면 해당 파일의 EFS 암호화 표시는 없다. `agent_config.json`의 ACL이 특정 사용자 `(F)` 한 줄뿐이면 기본 SYSTEM 예약 작업에 필요한 권한이 누락된 상태이다. 관리자 계정도 로그 ACL을 읽지 못한다면 파일 소유권/ACL을 별도로 복구해야 한다. EFS가 표시된 경우에는 이 절차 대신 암호화 인증서/복구 키를 확인한다([Microsoft EFS 접근 거부 설명](https://learn.microsoft.com/en-us/troubleshoot/windows-client/backup-and-storage/access-denied-error-appears-permissions-are-correct)).
+
+### 조회
+
+대상 Agent 서버의 관리자 PowerShell에서 실행한다. 명령을 전달하는 것과 실행 결과를 전달하는 것을 구분한다. 파일 내용/인증키는 출력하지 않는다.
+
+```powershell
+([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+(Get-ScheduledTask -TaskName NetGuardAgent).Principal | Select-Object UserId,LogonType,RunLevel
+Get-Item 'C:\NetGuard-Agent\agent.log','C:\NetGuard-Agent\agent_config.json' | Select-Object FullName,Attributes
+icacls.exe 'C:\NetGuard-Agent'
+icacls.exe 'C:\NetGuard-Agent\agent_config.json'
+icacls.exe 'C:\NetGuard-Agent\agent.log'
+```
+
+### 확인된 누락 권한 복구
+
+아래는 **기본 SYSTEM 예약 작업**이고 설정에 SYSTEM/Administrators 권한이 누락되었음이 확인된 경우에만 실행한다. 사용자 지정 서비스 계정/다른 설치 경로에는 적용하지 않는다. 현재 조회 결과를 기록하고 실행 중인 점검이 없는지 먼저 확인한다. 아래 코드는 이 안내를 읽고 운영자가 직접 실행하는 복구 절차이며 설치기/재시작기가 자동 실행하지 않는다.
+
+설정·로그 내용이나 연결키는 수정하지 않는다. 재분석 지점/EFS/폴더로 바뀐 파일을 거부하고 `C:\NetGuard-Agent`와 지정된 두 파일에만 SYSTEM 및 Administrators 권한을 추가한다. 기존 다른 허용 권한은 제거하지 않는다. 로그 ACL조차 읽을 수 없을 때만 **그 로그 파일 한 개**의 소유권을 관리자 그룹으로 변경한다. `/R`, `/T`나 Everyone 권한은 사용하지 않는다.
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run as Administrator.' }
+    $task = Get-ScheduledTask -TaskName NetGuardAgent -ErrorAction Stop
+    if ($task.Principal.UserId -notin @('SYSTEM','NT AUTHORITY\SYSTEM','S-1-5-18')) { throw 'Custom task account: review permissions separately.' }
+    $dir = 'C:\NetGuard-Agent'
+    $files = @("$dir\agent_config.json", "$dir\agent.log")
+    foreach ($path in (@($dir) + $files)) {
+        $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Encrypted)) { throw "Redirected or EFS path: $path" }
+        if (($path -ne $dir) -and $item.PSIsContainer) { throw "Expected a file: $path" }
+    }
+    try { $null = Get-Acl -LiteralPath "$dir\agent.log" -ErrorAction Stop }
+    catch {
+        & takeown.exe /F "$dir\agent.log" /A
+        if ($LASTEXITCODE -ne 0) { throw 'Log ownership repair failed. Stop and review the output.' }
+    }
+    & icacls.exe $dir /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F'
+    if ($LASTEXITCODE -ne 0) { throw 'Directory ACL repair failed. Stop and review the output.' }
+    foreach ($path in $files) {
+        & icacls.exe $path /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
+        if ($LASTEXITCODE -ne 0) { throw "File ACL repair failed: $path" }
+    }
+    Get-Content -LiteralPath "$dir\agent.log" -Tail 20 -ErrorAction Stop
+}
+```
+
+오류가 발생하면 중단하고 출력 결과를 확인한다. 명시적 Deny, 다른 보안 제품의 차단, 폴더 소유권 문제를 무조건 제거하지 않는다. 정상 수행되면 조회 명령을 다시 실행해 SYSTEM/Administrators 권한을 확인하고 관리자 설정 진단으로 JSON 읽기/형식을 확인한다. 새 키를 발급하거나 설정 전체를 덮어쓰지 않는다. 실제 점검이 실행 중이 아니면 Agent만 한 번 재시작하고 최근 `OK` 로그, 중앙 최근 수집 및 원격 점검 `연결됨` 상태를 모두 확인한다.
+
+### v1.2.72 적용
+
+- Windows 전용 패키지를 설치 폴더 밖에 해제한다. 위 권한/설정 오류를 먼저 복구한 뒤 새 패키지의 `agent\update_agent.bat`를 관리자 권한으로 실행한다. 기존 설정/장비 ID/연결키를 보존한다. 중앙 서버/DB/Linux 업데이트는 없다.
+- 재시작/백그라운드 런처는 파일 접근·표준 SYSTEM/Administrators FullControl·EFS·JSON 검사를 통과하기 전에는 서비스/예약 작업을 변경하지 않는다. 이 검사는 모든 토큰의 유효 권한이나 전송 성공을 보장하는 검사는 아니다.
+- 로그 미갱신/읽기 실패는 종료 코드 0으로 넘어가지 않고 실패로 반환한다. UAC 자식 프로세스 및 BAT도 실패 코드를 보존한다. 로그가 갱신되어도 중앙 전송은 별도 확인한다.
+- 수정 파일: `agent/windows_agent_common.ps1`, `agent/agent_lifecycle.ps1`, `agent/restart_agent.ps1/.bat`, `agent/start_agent_background.ps1/.bat`, `agent/install.ps1`, `tests/test_agent_installer.py` 및 관련 가이드. 수집 엔진 버전은 1.2.69를 유지한다.
+
 ## 잘못된 JSON 설정 복구
 
 `ConvertFrom-Json : 잘못된 JSON 기본 형식`은 런타임 버전 문제가 아니라 설정 파일을 파싱하지 못한 것이다. `remote_checks`만 표시된다면 전체 설정 파일 대신 부분 설정을 붙여넣었을 가능성이 있다. 닫는 중괄호 하나만 추가해서 해결된다고 가정하지 않는다. 최소 `server_url`, `api_key`, `interval`이 필요하며 기존 hostname, agent_id, report_ip, 사용자 설정도 보존해야 한다. 실제 키/전체 설정을 채팅·메일·Git에 게시하지 않는다. 이미 노출한 키는 해당 서버의 중앙 연결키를 재발급하여 폐기한다.

@@ -31,6 +31,8 @@ Get-Content C:\NetGuard-Agent\agent.log -Tail 50 -Wait
 
 원격 점검 연결키는 해당 서버의 `agent_config.json`에만 보관한다. `check_output\<job_id>\runner.log`, `runner-error.log`, CSV를 확인한다. Python 모드 로그는 `remote_check_runner.log`이다. 통신 실패 시 `remote_check_pending.json`을 수동 삭제하지 않는다. 재전송 후 서버 완료 이력이 확인되면 자동 제거된다. 결과에 계정/설정 정보가 포함될 수 있으므로 Agent 디렉터리를 SYSTEM/Administrators로 제한한다.
 
+v1.2.72: `Task state: Running / LastTaskResult: 267009`는 전송 성공이 아니다. 로그 미갱신/읽기 실패는 기동 검증 실패로 반환된다. 설정에 특정 사용자 권한만 있거나 로그 ACL을 읽을 수 없는 경우 [파일 접근 권한 복구](AGENT_LIFECYCLE_GUIDE.md#windows-파일-접근-권한-복구)를 따른다. 기본 SYSTEM 작업만 대상으로 하며 임의 계정 권한 확대, 전체 경로 재귀 소유권 변경, 토큰/로그 삭제는 하지 않는다.
+
 ## 일상 점검
 
 - `대기 만료 / Agent did not claim within 15 minutes`: [토큰을 노출하지 않는 설정·서비스·로그 확인 절차](AGENT_LIFECYCLE_GUIDE.md#대기-만료-진단)를 수행한다. 종료 시각은 실제 점검 완료 시각이 아니며, 원인 조치 후 새 작업을 요청한다.

@@ -1,5 +1,5 @@
 # NetGuard Agent - Windows Install Script
-# Installer version: 1.2.71 (2026-11-29) - validate complete existing configuration
+# Installer version: 1.2.72 (2026-11-29) - fail closed on startup verification errors
 # Run: install.bat
 
 param([switch]$CheckOnly,[switch]$Update)
@@ -178,7 +178,7 @@ if (-not (Test-IsAdmin)) {
 }
 
 Write-Host ""
-Write-Step "NetGuard Agent Windows Install 1.2.71"
+Write-Step "NetGuard Agent Windows Install 1.2.72"
 Write-Host ""
 
 Assert-AgentInstallPath $InstallDir

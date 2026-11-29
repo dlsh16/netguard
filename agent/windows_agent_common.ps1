@@ -156,3 +156,30 @@ function Remove-AgentTask {
         $folder.DeleteTask($TaskName, 0)
     }
 }
+
+function Format-AgentTaskResult {
+    param([long]$Code)
+    if ($Code -eq 267009) { return '267009 (0x00041301: task is running; delivery is not verified)' }
+    return ('{0} (0x{0:X8})' -f $Code)
+}
+
+function Wait-AgentLogActivity {
+    param([string]$InstallDir, [datetime]$Before, [int]$TimeoutSeconds = 75)
+    $log = Join-Path $InstallDir 'agent.log'
+    for ($elapsed = 0; $elapsed -lt $TimeoutSeconds; $elapsed += 5) {
+        Start-Sleep -Seconds 5
+        try {
+            if (-not (Test-Path -LiteralPath $log -ErrorAction Stop)) { continue }
+            $item = Get-Item -LiteralPath $log -ErrorAction Stop
+            $stream = [IO.File]::Open($log, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+            $stream.Dispose()
+        } catch {
+            throw "Cannot verify Agent log access: $log. Check file ACLs for SYSTEM/Administrators and EFS. Startup is NOT verified."
+        }
+        if ($item.LastWriteTime -gt $Before) {
+            Write-Host "[NetGuard-Agent] Agent log updated: $($item.LastWriteTime). Verify server receipt separately."
+            return
+        }
+    }
+    throw "Agent log did not update within $TimeoutSeconds seconds. Startup is NOT verified. Check agent.log, agent_stderr.log and task execution identity."
+}

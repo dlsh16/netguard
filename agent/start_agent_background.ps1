@@ -7,12 +7,14 @@
 
 param(
     [switch]$Restart,
-    [switch]$ForceTaskRecreate
+    [switch]$ForceTaskRecreate,
+    [switch]$Elevated
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'windows_agent_common.ps1')
 Assert-AgentRuntime
+. (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'agent_lifecycle.ps1')
 $ServiceName = "NetGuardAgent"
 $TaskName = "NetGuardAgent"
 $InstallDir = "C:\NetGuard-Agent"
@@ -117,31 +119,15 @@ function Start-AgentTask {
 
 function Test-AgentLogAdvanced {
     param([datetime]$Before)
-
-    $log = Join-Path $InstallDir "agent.log"
-    for ($i = 0; $i -lt 75; $i += 5) {
-        Start-Sleep -Seconds 5
-        if (Test-Path $log) {
-            $item = Get-Item $log
-            if ($item.LastWriteTime -gt $Before) {
-                Write-Step "Agent log updated: $($item.LastWriteTime)" "Green"
-                return $true
-            }
-        }
-    }
-    Write-Step "Agent log did not update within 75 seconds. Check agent.log/agent_stderr.log." "Yellow"
-    return $false
+    Wait-AgentLogActivity -InstallDir $InstallDir -Before $Before
 }
 
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
-if (-not $isAdmin) {
-    $args = @("-ExecutionPolicy", "Bypass", "-File", "`"$PSCommandPath`"")
-    if ($Restart) { $args += "-Restart" }
-    if ($ForceTaskRecreate) { $args += "-ForceTaskRecreate" }
-    Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList ($args -join " ")
-    exit
+if (-not (Test-AgentAdministrator)) {
+    if ($Elevated) { throw 'Administrator approval did not provide an elevated token. Agent was not changed.' }
+    $options = @()
+    if ($Restart) { $options += '-Restart' }
+    if ($ForceTaskRecreate) { $options += '-ForceTaskRecreate' }
+    exit (Start-AgentLauncherElevated -ScriptPath $PSCommandPath -Options $options)
 }
 
 if (-not (Test-Path $InstallDir)) {
@@ -149,6 +135,8 @@ if (-not (Test-Path $InstallDir)) {
     Write-Step "Run install.ps1 first." "Yellow"
     exit 1
 }
+
+Assert-AgentStartupAccess -InstallDir $InstallDir
 
 $log = Join-Path $InstallDir "agent.log"
 $before = Get-Date "2000-01-01"
@@ -212,7 +200,7 @@ if ($task) {
 
 $info = Get-AgentTask -TaskName $TaskName
 if ($info) {
-    Write-Step "LastTaskResult: $($info.LastTaskResult)"
+    Write-Step "LastTaskResult: $(Format-AgentTaskResult $info.LastTaskResult)"
 }
 
 [void](Test-AgentLogAdvanced -Before $before)
