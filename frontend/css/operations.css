@@ -21,7 +21,14 @@
 #ops-deleted-agents button svg{width:15px;height:15px;flex-shrink:0}
 .ops-advisory h2{font-size:15px;margin:7px 0;line-height:1.5;overflow-wrap:anywhere}.ops-advisory a{color:var(--text-primary)}
 .ops-advisory p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;color:var(--text-secondary);margin:8px 0}
-#ops-advisory-list td:nth-child(3),#ops-advisory-list td:nth-child(4){white-space:pre-line}
+.ops-table-scroll .ops-inventory-table{min-width:1100px;table-layout:fixed}.ops-inventory-table td{vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.ops-inventory-table th:nth-child(1){width:14%}.ops-inventory-table th:nth-child(2){width:12%}.ops-inventory-table th:nth-child(3){width:14%}
+.ops-inventory-table th:nth-child(4){width:16%}.ops-inventory-table th:nth-child(5){width:22%}.ops-inventory-table th:nth-child(6){width:22%}
+#page-security .ops-table-scroll:focus-visible{outline:2px solid var(--cyan);outline-offset:3px}
+.ops-inventory-table [rowspan]{min-width:120px;border-right:1px solid var(--border)}
+.ops-observation{display:flex;gap:4px 8px;flex-wrap:wrap;max-width:300px;margin-bottom:4px}.ops-observation time{white-space:nowrap}
+.ops-inventory-warning{display:block;color:var(--yellow);font-size:11px;line-height:1.5;margin-top:4px}
+.ops-inventory-muted{color:var(--text-secondary);font-size:11px}
 .ops-advisory time{font-size:11px;color:var(--text-secondary)}.ops-advisory summary{cursor:pointer;color:var(--cyan);margin:8px 0}
 .ops-table-scroll{overflow:auto;max-width:100%}.ops-table-scroll table{min-width:760px}.ops-table-scroll td{vertical-align:top;white-space:normal;overflow-wrap:anywhere}
 .ops-actions{display:flex;flex-wrap:wrap;gap:5px;min-width:180px}.ops-error{color:var(--red);padding:10px 0;overflow-wrap:anywhere}

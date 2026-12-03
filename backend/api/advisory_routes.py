@@ -5,7 +5,7 @@ import stat
 import tempfile
 import logging
 import yaml
-from fastapi import APIRouter, HTTPException, Query, Request, UploadFile, File
+from fastapi import APIRouter, HTTPException, Query, Request, Response, UploadFile, File
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from config import settings
 from database import get_db_pool
@@ -70,8 +70,9 @@ async def update_sync_settings(payload: SyncSettings, request: Request):
 
 
 @router.get('')
-async def search_advisories(q: str = Query('',max_length=200), page: int = Query(1,ge=1),
+async def search_advisories(response: Response, q: str = Query('',max_length=200), page: int = Query(1,ge=1),
                             page_size: int = Query(20,ge=1,le=100)):
+    response.headers['Cache-Control']='no-store'
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         term = '%' + q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
@@ -81,10 +82,13 @@ async def search_advisories(q: str = Query('',max_length=200), page: int = Query
         status = await conn.fetchrow('SELECT * FROM advisory_sync WHERE provider=$1',settings.ADVISORY_PROVIDER)
         inventory = await conn.fetch('''SELECT DISTINCT d.id AS device_id,d.name AS server_name,
             host(d.ip_address) AS ip_address,i.name AS software_name,i.version AS software_version,
-            s.received_at AS inventory_at FROM software_inventory i JOIN devices d ON d.id=i.device_id
+            i.last_seen AS inventory_at,i.source,s.collected_at AS snapshot_at,
+            s.received_at AS report_received_at,s.status AS collection_status
+            FROM software_inventory i JOIN devices d ON d.id=i.device_id
             LEFT JOIN software_inventory_status s ON s.device_id=d.id
             WHERE d.enabled AND d.type='server' AND i.present
-            UNION ALL SELECT d.id,d.name,host(d.ip_address),d.os_version,'',d.updated_at
+            UNION ALL SELECT d.id,d.name,host(d.ip_address),d.os_version,'',NULL::timestamptz,
+                'os',NULL::timestamptz,NULL::timestamptz,NULL::varchar
             FROM devices d WHERE d.enabled AND d.type='server' AND COALESCE(d.os_version,'')<>'' ''')
     def match():
         result = []
@@ -114,14 +118,35 @@ async def search_advisories(q: str = Query('',max_length=200), page: int = Query
             for software in matches:
                 key=(software['server_name'].strip().casefold(),software['ip_address'])
                 row=grouped.setdefault(key,dict(software,software=[]))
-                entry=dict(name=software['software_name'],version=software['software_version'],reason=software['reason'])
-                if entry not in row['software']:
+                entry=next((s for s in row['software'] if (s['name'],s['version'],s['reason']) ==
+                    (software['software_name'],software['software_version'],software['reason'])),None)
+                if entry is None:
+                    entry=dict(name=software['software_name'],version=software['software_version'],
+                               reason=software['reason'],observations=[])
                     row['software'].append(entry)
-                if software['inventory_at'] and (not row['inventory_at'] or software['inventory_at']>row['inventory_at']):
-                    row['inventory_at']=software['inventory_at']
+                observed=software['inventory_at']
+                snapshot=software['snapshot_at']
+                freshness='unknown' if not observed or not snapshot else 'observed' if observed>=snapshot else 'retained'
+                observation=dict(source=software['source'],observed_at=observed,snapshot_at=snapshot,
+                    received_at=software['report_received_at'],collection_status=software['collection_status'],freshness=freshness)
+                if observation not in entry['observations']:
+                    entry['observations'].append(observation)
             unique=[grouped[key] for key in sorted(grouped)]
             for row in unique:
                 row['software'].sort(key=lambda s:(s['name'].casefold(),s['version'] or '',s['reason']))
+                versions={}
+                for entry in row['software']:
+                    versions.setdefault(entry['name'].casefold(),set()).add(entry['version'])
+                    entry['observations'].sort(key=lambda o:(o['source'],str(o['observed_at'] or '')))
+                    times=[o['observed_at'] for o in entry['observations'] if o['observed_at']]
+                    entry['observed_at']=max(times) if times else None
+                    states={o['freshness'] for o in entry['observations']}
+                    entry['freshness']='observed' if 'observed' in states else 'retained' if states=={'retained'} else 'unknown'
+                for entry in row['software']:
+                    entry['multiple_versions']=len(versions[entry['name'].casefold()]-{''})>1
+                # Compatibility timestamp must not make older entries look newly observed.
+                times=[o['observed_at'] for s in row['software'] for o in s['observations']]
+                row['inventory_at']=min(times) if times and all(times) else None
                 row['software_name']='\n'.join(s['name'] for s in row['software'])
                 row['software_version']='\n'.join(s['version'] or '미확인' for s in row['software'])
                 row['reason']=' · '.join(dict.fromkeys(s['reason'] for s in row['software']))

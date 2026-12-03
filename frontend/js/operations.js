@@ -58,6 +58,17 @@
     else if($('ops-settings-status').textContent==='환경변수 고정')$('ops-settings-status').textContent='';
     updateSettingsControls();
   }
+  function advisoryMatches(matches) {
+    const sources={rpm:'RPM',dpkg:'DPKG',registry:'레지스트리',process:'프로세스',tomcat:'Tomcat',configured:'수동 등록',os:'OS 등록 정보'};
+    return matches.map(m=>{
+      const software=m.software?.length?m.software:[{name:m.software_name,version:m.software_version,reason:m.reason,observations:[]}];
+      return software.map((s,index)=>{
+        const observations=s.observations||[];
+        const seen=observations.map(o=>`<div class="ops-observation"><span>${esc(sources[o.source]||o.source)}</span> <time>${date(o.observed_at)}</time>${o.freshness==='retained'?'<span class="ops-inventory-warning" title="최신 Agent 보고에서 확인되지 않아 이전 값을 보존했습니다.">이전 수집 정보</span>':o.freshness==='unknown'?'<span class="ops-inventory-muted">수집 상태 미확인</span>':''}</div>`).join('');
+        return `<tr ${index===0?'data-asset-group':''}>${index===0?`<td rowspan="${software.length}">${esc(m.server_name)}</td><td rowspan="${software.length}">${esc(m.ip_address)}</td>`:''}<td>${esc(s.name)}</td><td>${esc(s.version||'미확인')}${s.multiple_versions?'<span class="ops-inventory-warning" title="같은 제품명의 복수 버전이 목록에 있습니다. 실제 설치와 수집 시각을 확인하세요.">복수 버전 관측</span>':''}</td><td>${esc(s.reason||m.reason)}</td><td>${seen||'<span class="ops-inventory-muted">수집 상태 미확인</span>'}</td></tr>`;
+      }).join('');
+    }).join('');
+  }
   async function advisories(force=false) {
     if (!force && Date.now()-lastAdvisory<15000) return;
     const request=++advisoryRequest;
@@ -68,7 +79,7 @@
       lastAdvisory=Date.now(); error('ops-advisory-error',data.sync?.error || '');
       renderSettings(data);
       $('ops-sync-status').textContent=`마지막 수신: ${date(data.sync?.succeeded_at)} · ${data.automatic ? `자동 ${intervalLabel(data.interval_seconds)}` : '수동 / 파일 반입'}`;
-      $('ops-advisory-list').innerHTML=data.items.map(item=>`<article class="ops-advisory"><time>${date(item.published_at)}</time><h2><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a></h2><p>${esc(item.summary || '본문은 공식 공지에서 확인하세요.')}</p><details ${item.match_count?'open':''}><summary>영향 후보 ${item.match_count}건 · 제품·버전 확인 필요</summary>${item.match_count?`<div class="ops-table-scroll"><table class="data-table"><thead><tr><th>서버명</th><th>IP</th><th>소프트웨어 / OS</th><th>버전</th><th>판단 근거</th><th>정보 수신</th></tr></thead><tbody>${item.matches.map(m=>`<tr><td>${esc(m.server_name)}</td><td>${esc(m.ip_address)}</td><td>${esc(m.software_name)}</td><td>${esc(m.software_version||'미확인')}</td><td>${esc(m.reason)}</td><td>${date(m.inventory_at)}</td></tr>`).join('')}</tbody></table></div>${item.match_count>200?'<p>상위 200건 표시</p>':''}`:'<p>수집된 자산 정보에서 일치 후보가 없습니다. 미수집 소프트웨어는 판정 대상에서 제외됩니다.</p>'}</details></article>`).join('') || '<p class="ops-note">수신된 보안공지가 없습니다.</p>';
+      $('ops-advisory-list').innerHTML=data.items.map(item=>`<article class="ops-advisory"><time>${date(item.published_at)}</time><h2><a href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${esc(item.title)}</a></h2><p>${esc(item.summary || '본문은 공식 공지에서 확인하세요.')}</p><details ${item.match_count?'open':''}><summary>영향 후보 ${item.match_count}건 · 제품·버전 확인 필요</summary>${item.match_count?`<div class="ops-table-scroll" tabindex="0" role="region" aria-label="영향 후보 소프트웨어"><table class="data-table ops-inventory-table"><thead><tr><th>서버명</th><th>IP</th><th>소프트웨어 / OS</th><th>버전</th><th>판단 근거</th><th>버전 확인 시각 / 출처</th></tr></thead><tbody>${advisoryMatches(item.matches)}</tbody></table></div>${item.match_count>200?'<p>상위 200건 표시</p>':''}`:'<p>수집된 자산 정보에서 일치 후보가 없습니다. 미수집 소프트웨어는 판정 대상에서 제외됩니다.</p>'}</details></article>`).join('') || '<p class="ops-note">수신된 보안공지가 없습니다.</p>';
       $('ops-advisory-page').textContent=`${advisoryPage} / ${Math.max(1,Math.ceil(data.total/20))} · ${data.total}건`;
       $('ops-advisory-prev').disabled=advisoryPage<=1; $('ops-advisory-next').disabled=advisoryPage*20>=data.total;
     }catch(e){error('ops-advisory-error',e.message);}

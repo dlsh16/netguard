@@ -2,7 +2,9 @@
 
 > 이전 버전 v1.2.69 미적용 서버: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md)도 확인하세요. 이전 수동 업로드 보고서 정리 작업이 최초 적용될 수 있으므로 DB와 보고서 저장소를 먼저 백업하세요. 현재 업데이트 절차는 아래 v1.2.74 안내를 따릅니다.
 
-> 배포 버전: 1.2.74 (점검 HTML·RSS 보안 업데이트 권고) | 최종 업데이트: 2026-11-30
+> 배포 버전: 1.2.75 (보안 권고 버전별 확인 시각) | 최종 업데이트: 2026-12-04
+
+> **v1.2.75 현재 안내:** [소프트웨어 버전 표시·Agent 재수집·Windows/Rocky 적용](SOFTWARE_VERSION_REFRESH_v1.2.75.md). 버전별 실제 확인 시각과 출처, 이전 수집 정보, 복수 버전 관측을 구분합니다. 기본 Agent 수집은 6시간이며 RSS 동기화와 별개입니다. 실제 구/신버전이 함께 설치된 경우 둘 다 표시합니다. 중앙 서버만 갱신하며 Agent 재설치는 필요 없습니다.
 
 > **현재 적용 안내:** [v1.2.74 설치·운영](HTML_RSS_UPDATE_v1.2.74.md). 점검 다운로드는 PDF 대신 HTML입니다. ReportLab 추가 설치가 필요 없고 Agent는 1.2.73을 그대로 사용합니다. 로컬 NVD 화면/실행을 종료하고 RSS 기본 5분 동기화로 변경했습니다. 기존 `advisory_sync_enabled: false`는 보존하므로 승인된 외부 접속 환경에서 화면의 자동 동기화를 켜고 저장하세요. 상단 CVE 숫자를 제거하고 메뉴명을 `보안 업데이트 권고`, `점검`으로 변경했습니다. 아래 이전 버전 안내보다 이 절차가 우선합니다.
 
@@ -615,6 +617,15 @@ kakao_channel_token: "채널토큰"
 ---
 
 ## 13. 업데이트 내역
+
+### v1.2.75 (2026-12-04, 보안 권고 소프트웨어 관측 정보)
+
+- `backend/api/advisory_routes.py`: 항목별 last_seen과 최신 스냅샷을 비교하여 이전 정보 구분, 출처별 관측 시각 반환, 응답 캐시 금지. 실제 복수 버전은 보존.
+- `frontend/js/operations.js`, `css/operations.css`, `index.html`: 제품/버전별 행, 서버명/IP 병합, 버전 확인 시각·이전 정보·복수 버전 표시.
+- `backend/app.py`, `database.py`: 중앙 서버 버전/업데이트 내역. DB 스키마·Agent 수집/삭제 동작은 변경하지 않음.
+- `tests/test_operations.py`, `tests/advisory_inventory_browser.cjs`, `tests/operations_browser.cjs`: 버전 갱신/부분 실패/복수 설치 및 화면 회귀 검증.
+- [설치·운영 및 재수집 절차](SOFTWARE_VERSION_REFRESH_v1.2.75.md), Windows/Rocky 개별 문서 갱신. 운영 서버 미적용.
+- 검증: 전체 테스트 169개 중 158개 통과, Linux 컨테이너 전용 11개 제외. 버전 갱신·관측 상태·모바일 및 기존 RSS/점검 화면 Playwright 검증 통과.
 
 ### v1.2.74 (2026-11-30, 점검 HTML 및 RSS 전환)
 

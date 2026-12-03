@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const base=process.env.NETGUARD_PREVIEW_URL||'http://127.0.0.1:8772';
 if(!['127.0.0.1','localhost'].includes(new URL(base).hostname))throw new Error('Loopback preview only');
-const out='E:/SNMP/SNMP_Codex/data/ui-operations-1.2.74';
+const out='E:/SNMP/SNMP_Codex/data/ui-operations-1.2.75';
 fs.mkdirSync(out,{recursive:true});
 (async()=>{
  const browser=await chromium.launch({headless:true,channel:'chrome'});
@@ -12,7 +12,8 @@ fs.mkdirSync(out,{recursive:true});
  try{
   await page.goto(base);await page.locator('.ops-advisory').first().waitFor();
   assert.match(await page.locator('#ops-advisory-list').innerText(),/서버 A/);
-  assert.equal(await page.locator('.ops-advisory tbody tr').count(),1);
+  assert.equal(await page.locator('.ops-advisory tbody [data-asset-group]').count(),1);
+  assert.equal(await page.locator('.ops-advisory tbody tr').count(),2);
   assert.match(await page.locator('.ops-advisory tbody').innerText(),/8.2.1[\s\S]*8.3.0/);
   assert.equal(await page.locator('.nav-item[data-page=security] + .nav-item').getAttribute('data-page'),'processes');
   assert.equal(await page.locator('.nav-item[data-page=security-checks] .nav-label').innerText(),'점검');

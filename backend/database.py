@@ -50,6 +50,14 @@ async def init_db():
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.75','보안 권고 버전별 확인 시각','중앙 서버·웹 갱신, Agent 변경 없음',
+                    $1::jsonb,'system','2026-12-04'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.75')''',
+                json.dumps(['backend/api/advisory_routes.py: 제품·버전·출처별 실제 관측 시각, 이전 수집 상태 구분',
+                            'frontend/js/operations.js, css/operations.css, index.html: 버전별 행 및 복수 버전 관측 표시',
+                            'tests/test_operations.py, advisory_inventory_browser.cjs: 갱신·동시 설치·부분 수집 회귀 검증',
+                            'docs/SOFTWARE_VERSION_REFRESH_v1.2.75.md, GUIDE.md: Windows/Rocky 적용 및 Agent 재수집 절차'],ensure_ascii=False))
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.74','점검 HTML 및 RSS 보안 업데이트 권고','중앙 서버·웹 갱신, Agent 변경 없음',
                     $1::jsonb,'system','2026-11-30'::timestamptz
                 WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.74')''',

@@ -260,6 +260,7 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.status_code,200,r.text)
         r=await self.client.get('/api/security/advisories?q=PHP')
         self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['total'],1)
+        self.assertEqual(r.headers['cache-control'],'no-store')
         self.assertTrue(r.json()['sync']['succeeded_at'])
         async with self.pool.acquire() as c:
             await c.execute("INSERT INTO software_inventory(device_id,fingerprint,name,version,source,first_seen,last_seen) VALUES(1,$1,'php-cli','8.2.1','rpm',NOW(),NOW())",'b'*64)
@@ -292,6 +293,82 @@ class OperationsApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item['match_count'],1)
         self.assertEqual(len(item['matches']),1)
         self.assertEqual(len(item['matches'][0]['software']),3)
+
+    async def test_advisory_versions_follow_complete_inventory_not_first_detection(self):
+        from software_inventory import SoftwareReport, save_inventory
+        old=datetime.now(timezone.utc)-timedelta(hours=3)
+        new=old+timedelta(hours=1)
+        async with self.pool.acquire() as conn:
+            await save_advisories(conn,parse_rss(RSS.replace(b'PHP',b'OpenSSL')))
+            for when,version in [(old,'3.5.5-3.el10_2'),(new,'3.5.9-1.el10_3')]:
+                await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',os_family='linux',
+                    collected_at=when,complete_sources=['rpm'],items=[dict(name=n,version=version,source='rpm') for n in ('openssl','openssl-libs')]))
+            self.assertEqual(await conn.fetchval('SELECT count(*) FROM software_inventory WHERE NOT present'),2)
+        item=(await self.client.get('/api/security/advisories')).json()['items'][0]
+        self.assertEqual(item['match_count'],1)
+        entries=item['matches'][0]['software']
+        self.assertEqual(len(entries),2)
+        for entry in entries:
+            self.assertEqual(entry['version'],'3.5.9-1.el10_3')
+            self.assertEqual(entry['freshness'],'observed')
+            self.assertFalse(entry['multiple_versions'])
+            self.assertEqual(datetime.fromisoformat(entry['observed_at']),new)
+        # A further identical snapshot advances last observation, not first_seen.
+        async with self.pool.acquire() as conn:
+            later=new+timedelta(hours=1)
+            await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=later,
+                complete_sources=['rpm'],items=[dict(name='openssl',version='3.5.9-1.el10_3',source='rpm')]))
+            self.assertEqual(await conn.fetchval("SELECT first_seen FROM software_inventory WHERE present"),new)
+        latest=(await self.client.get('/api/security/advisories')).json()['items'][0]['matches'][0]['software'][0]
+        self.assertEqual(datetime.fromisoformat(latest['observed_at']),later)
+
+    async def test_advisory_preserves_installed_multiple_versions_and_deduplicates_exact_entries(self):
+        from software_inventory import SoftwareReport, save_inventory
+        when=datetime.now(timezone.utc)-timedelta(minutes=2)
+        entries=[dict(name='openssl',version=v,source='rpm') for v in ('3.5.5-6.el10_2','3.5.9-1.el10_3')]
+        async with self.pool.acquire() as conn:
+            await save_advisories(conn,parse_rss(RSS.replace(b'PHP',b'OpenSSL')))
+            await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=when,
+                complete_sources=['rpm'],items=entries+entries))
+        item=(await self.client.get('/api/security/advisories')).json()['items'][0]
+        self.assertEqual(item['match_count'],1)
+        entries=item['matches'][0]['software']
+        self.assertEqual([e['version'] for e in entries],['3.5.5-6.el10_2','3.5.9-1.el10_3'])
+        self.assertTrue(all(e['multiple_versions'] and e['freshness']=='observed' for e in entries))
+
+    async def test_advisory_partial_and_failed_reports_do_not_refresh_old_version_timestamp(self):
+        from software_inventory import SoftwareReport, save_inventory
+        old=datetime.now(timezone.utc)-timedelta(hours=3)
+        async with self.pool.acquire() as conn:
+            await save_advisories(conn,parse_rss(RSS.replace(b'PHP',b'OpenSSL')))
+            await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=old,
+                complete_sources=['rpm'],items=[dict(name='openssl',version='3.5.5-6.el10_2',source='rpm')]))
+            await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=old+timedelta(hours=1),
+                errors=['rpm: fixture partial'],items=[dict(name='openssl',version='3.5.9-1.el10_3',source='rpm')]))
+        entries=(await self.client.get('/api/security/advisories')).json()['items'][0]['matches'][0]['software']
+        self.assertEqual([e['freshness'] for e in entries],['retained','observed'])
+        self.assertEqual(datetime.fromisoformat(entries[0]['observed_at']),old)
+        self.assertEqual(entries[0]['observations'][0]['collection_status'],'partial')
+        async with self.pool.acquire() as conn:
+            await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=old+timedelta(hours=2),errors=['rpm: failed']))
+        entries=(await self.client.get('/api/security/advisories')).json()['items'][0]['matches'][0]['software']
+        self.assertTrue(all(e['freshness']=='retained' for e in entries))
+        self.assertEqual(datetime.fromisoformat(entries[0]['observed_at']),old)
+
+    async def test_advisory_same_version_sources_keep_their_own_observation_dates(self):
+        from software_inventory import SoftwareReport, save_inventory
+        old=datetime.now(timezone.utc)-timedelta(hours=2)
+        async with self.pool.acquire() as conn:
+            await save_advisories(conn,parse_rss(RSS.replace(b'PHP',b'OpenSSL')))
+            for when,sources in [(old,['rpm','configured']),(old+timedelta(hours=1),['rpm'])]:
+                await save_inventory(conn,1,SoftwareReport(hostname='fixture',ip_address='192.0.2.1',collected_at=when,
+                    complete_sources=sources,items=[dict(name='openssl',version='3.5.9-1.el10_3',source=s) for s in sources]))
+        match=(await self.client.get('/api/security/advisories')).json()['items'][0]['matches'][0]
+        self.assertEqual(len(match['software']),1)
+        observations=match['software'][0]['observations']
+        self.assertEqual([o['source'] for o in observations],['configured','rpm'])
+        self.assertEqual([o['freshness'] for o in observations],['retained','observed'])
+        self.assertEqual(datetime.fromisoformat(match['inventory_at']),old)
 
     async def test_retire_manual_uploads_deletes_files_but_preserves_remote_jobs(self):
         from retire_uploads import retire_manual_reports

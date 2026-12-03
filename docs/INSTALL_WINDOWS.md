@@ -3,6 +3,8 @@
 
 # Windows 설치 및 운영 메뉴얼
 
+> **v1.2.75 / 2026-12-04:** [보안 권고 버전 표시 업데이트](SOFTWARE_VERSION_REFRESH_v1.2.75.md#windows-중앙-서버). 중앙 backend/frontend만 갱신하며 Agent·DB 스키마·설정·의존성은 유지합니다. 신규 설치에는 동일 버전 전체 소스를 사용합니다.
+
 > **현재 v1.2.74 / 2026-11-30:** [HTML 보고서·RSS 전환 설치](HTML_RSS_UPDATE_v1.2.74.md)가 아래 PDF/NVD 안내보다 우선합니다. 기존 중앙 서버의 backend/frontend를 갱신하고 재시작합니다. ReportLab 신규 설치·Agent 갱신·DB 초기화는 필요 없습니다. RSS는 기본 5분, 기존 false 설정은 보존하며 환경에 따라 관리자 화면에서 변경합니다.
 
 > v1.2.73 / 2026-11-30: [IP/PDF 설치 및 업데이트](IP_PDF_UPDATE_v1.2.73.md)를 우선 적용합니다. Windows 중앙 서버의 실제 Python 버전에 맞춘 `reportlab==4.4.9` wheel과 전이 의존성을 반입하고 포함 한글 글꼴을 배포합니다. 기존 config/data/DB를 초기화하지 않습니다. Agent 갱신에는 PDF 의존성이 필요 없습니다.
