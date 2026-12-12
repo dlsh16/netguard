@@ -211,6 +211,8 @@ pip install --no-index --find-links packages/ -r requirements.txt
 
 ### 5.4 서비스 등록 (systemd)
 
+> PGDG PostgreSQL 18 신규 설치 예제다. 기존 운영 서버는 실제 서비스명과 DB 데이터 경로를 확인하고 기존 unit을 유지한다. `Unit postgresql-18.service not found` 또는 `not-found active running` 상태는 [Rocky 의존성 오류 진단](OPERATIONS_ROCKY.md#postgresql-서비스-의존성-오류)을 먼저 따른다. DB 재설치/initdb/임의 서비스명 치환으로 해결하지 않는다.
+
 ```bash
 sudo tee /etc/systemd/system/netguard.service <<EOF
 [Unit]
@@ -617,6 +619,11 @@ kakao_channel_token: "채널토큰"
 ---
 
 ## 13. 업데이트 내역
+
+### 운영 문서 보완 (2026-12-12, 배포 버전 v1.2.74 유지)
+
+- PostgreSQL 서비스 정의 누락과 실행 상태를 구분하는 진단 절차 추가. 확인된 기존 데이터 경로와 신규 서비스의 기본 경로 불일치에 대한 주의 사항 기록.
+- `docs/OPERATIONS_ROCKY.md`, `docs/INSTALL_ROCKY.md`, `docs/GUIDE.md` 변경. 애플리케이션/Agent/DB/배포 ZIP은 변경하지 않음. 운영 복구는 실제 실행 바이너리와 서비스 정의 확인 후 진행.
 
 ### v1.2.75 폐기 (2026-12-12, 배포 기준 v1.2.74 복원)
 

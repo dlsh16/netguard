@@ -26,6 +26,35 @@ sudo systemctl show netguard -p ReadWritePaths -p User
 sudo -u netguard test -w /opt/netguard/data/security_reports && echo writable
 ```
 
+## PostgreSQL 서비스 의존성 오류
+
+`Failed to start netguard.service: Unit postgresql-18.service not found`는 NetGuard의 systemd 의존 서비스 정의를 찾지 못한 오류다. DB 인증 실패나 장비 데이터 삭제를 의미하지 않는다. 설치 예제는 PGDG PostgreSQL 18 신규 설치를 전제로 하므로 기존 운영 서버에 그대로 덮어쓰지 않는다.
+
+먼저 읽기 전용으로 확인한다. 설정 파일의 DB 비밀번호는 공유하지 않는다.
+
+```bash
+sudo systemctl list-unit-files 'postgresql*.service' --no-pager
+sudo systemctl list-units --all 'postgresql*.service' --no-pager
+sudo systemctl show netguard -p FragmentPath -p DropInPaths -p Requires -p After
+sudo systemctl show postgresql-18.service postgresql.service --no-pager \
+  -p Id -p LoadState -p ActiveState -p SubState -p MainPID -p FragmentPath -p ExecStart
+sudo systemctl cat postgresql.service --no-pager
+sudo -u postgres psql -X -d netguard -c 'SELECT version(); SHOW data_directory; SHOW port;'
+sudo -u postgres psql -X -d netguard -c 'SELECT (SELECT count(1) FROM devices) AS devices, (SELECT count(1) FROM users) AS users;'
+```
+
+`not-found active running`은 정의 파일 로드 상태와 실행 상태가 다른 경우다. DB 프로세스가 살아 있을 수 있으므로 PostgreSQL 중지/재시작, 서버 재부팅, 설치 스크립트 재실행, initdb, 임의의 서비스 별칭 생성을 하지 않는다. `active`만으로 DB가 정상 응답한다고 판단하지 않고 SQL 접속으로 확인한다. [systemctl 상태 정의](https://www.freedesktop.org/software/systemd/man/latest/systemctl.html).
+
+2026-12-12 운영 조회: `postgresql-18.service`는 `not-found/active/running`, 실제 SQL 서버는 PostgreSQL 18.4, 데이터는 `/var/lib/pgsql/18/data`, 포트는 5432였다. 설치된 `postgresql.service`는 inactive이고 `/usr/bin/postgres`, `PGDATA=/var/lib/pgsql/data`를 가리켰다. 둘은 같은 DB 구성이라고 간주할 수 없다. 이 경로를 다른 서버에 그대로 적용하지 않는다.
+
+1. 실행 중인 서비스의 MainPID로 `/proc/<PID>/exe`를 읽어 실제 바이너리를 확인한다. 삭제된 바이너리이면 `(deleted)`가 표시될 수 있다. PID는 매번 조회하며 이전 값을 재사용하지 않는다.
+2. 실행 바이너리/패키지와 데이터 디렉터리에 맞는 원래 서비스 정의를 백업 또는 승인된 패키지에서 복원한다. PostgreSQL 메이저 버전과 TimescaleDB 등 확장 경로도 확인한다. 이름만 `postgresql.service`로 바꾸거나 새 데이터 디렉터리를 초기화하지 않는다.
+3. NetGuard unit 수정이 필요한 경우 원본과 drop-in을 백업하고, 잘못된 의존성을 정의한 파일에서 해당 서비스명만 교정한다. `ExecStart`, 환경변수, `ReadWritePaths` 등 기존 설정은 보존한다.
+4. `Requires=`/`After=` 의존성은 drop-in에 빈 값을 추가해 제거할 수 없다. 원래 정의를 수정해야 하며 `systemctl show netguard -p Requires -p After`로 최종 상태를 검증한다. [systemd 의존성 수정 규칙](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#Examples).
+5. 검증된 정의를 적용한 뒤 `daemon-reload`, NetGuard 시작 및 로그/장비 수신 확인을 진행한다. DB 재시작과 자동 기동 복원은 백업·동일 클러스터 검증 후 별도 작업으로 수행한다.
+
+위 내용은 진단 절차이며 운영 서비스가 복원되었다는 의미가 아니다. SQL 집계 오류가 발생하면 `count(*)`의 별표 누락 여부를 확인한다. 위 예제는 복사 과정의 별표 누락을 피하기 위해 `count(1)`을 사용한다.
+
 ## Agent
 
 ```bash

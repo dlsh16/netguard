@@ -628,6 +628,8 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8000
 
 ## 9. systemd 서비스 등록
 
+> 아래 unit은 PGDG PostgreSQL 18 신규 설치용이다. 기존 서버에서는 실제 DB 서비스명·바이너리·데이터 디렉터리를 먼저 확인한다. `postgresql-18.service not found`를 이유로 PostgreSQL을 재설치하거나 `postgresql.service`로 무조건 치환하지 않는다. 특히 `not-found active running`이면 기존 DB를 중지하지 말고 [운영 진단 절차](OPERATIONS_ROCKY.md#postgresql-서비스-의존성-오류)를 따른다. 소스 업데이트만 할 때 기존 unit을 덮어쓰지 않는다.
+
 ```bash
 sudo tee /etc/systemd/system/netguard.service << 'EOF'
 [Unit]
