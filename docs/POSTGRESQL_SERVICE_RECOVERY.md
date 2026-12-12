@@ -152,7 +152,7 @@ sudo dnf history info 11
 
 ### 전송 경로 오류와 불완전한 변경 예상 조회 (후속 확인)
 
-운영 서버에서 기존 안내 경로로 cd가 실패했다. 개발 PC의 E: 드라이브에 준비한 ZIP은 Linux 서버에 자동 전송되지 않는다. 전송 또는 압축 해제가 누락됐거나 다른 경로를 사용한 상태이며, 실제 반입 위치는 아직 확인되지 않았다.
+처음에는 운영 서버에서 기존 안내 경로로 cd가 실패했다. 개발 PC의 E: 드라이브에 준비한 ZIP은 Linux 서버에 자동 전송되지 않는다. 이후 아래 반입 절차를 완료했으며 실제 경로와 서명 확인 결과는 후속 확인 항목에 기록했다.
 
 운영자가 /opt에서 실행한 DNF 예상 조회는 PostgreSQL RPM을 읽지 못하고 TimescaleDB 2개만 표시한 뒤 `Operation aborted`로 끝났다. 이 명령으로 패키지는 변경되지 않았으나, PostgreSQL을 포함하는 복구 트랜잭션의 검증으로 볼 수 없다. 누락된 로컬 RPM이 있어도 DNF가 나머지 패키지 계산을 계속할 수 있으므로 앞으로는 정확한 파일명 전체를 먼저 확인해야 한다.
 
@@ -160,7 +160,9 @@ sudo dnf history info 11
 
 보관 TimescaleDB 2.27.0의 `rpm -Kv` 출력은 SHA/MD5 digest OK만 있고 Signature OK가 없었다. 이 결과는 서명 검증 성공이 아니다. 무서명 여부와 공급자 출처/조직 승인 확인이 남아 있다. `rpm -Kv` 종료 코드가 0이거나 digest가 정상이더라도 유효한 서명이 확인됐다고 판단하지 않는다. [RPM 검증 설명](https://rpm.org/docs/4.20.x/man/rpmkeys.8).
 
-### 지금 실행할 범위: 반입 및 검증만
+### 완료한 반입 및 검증 절차
+
+이 서버에서는 아래 반입이 이미 완료됐다. ZIP 재업로드/압축 해제를 반복하지 말고 다음 후속 확인 단계의 실제 경로를 사용한다.
 
 1. Windows 개발 PC의 `E:\SNMP\recovery\PostgreSQL-18.4-2PGDG-rhel10.2-review.zip`을 사용 중인 승인된 SFTP 도구 또는 반입 절차로 운영 서버 `/var/tmp/`에 업로드한다. 서버에 폴더만 만드는 것으로는 RPM이 생기지 않는다.
 2. 서버에서 아래 블록 전체를 실행한다. ZIP 존재/해시를 먼저 확인하고 PGDATA 밖의 새로운 임시 검토 디렉터리에만 압축을 해제한다. 기존 파일을 덮어쓰거나 패키지/서비스를 변경하지 않는다.
@@ -197,6 +199,54 @@ SH
 
 최종 설치 전에는 private-libs/다른 프로그램과의 의존성 및 파일 충돌, 패키지 스크립트의 서비스 중지 영향, 복원 시험과 점검 시간을 확인한다. 의존성 계산 성공만으로 설치 후처리나 DB 복구까지 검증된 것은 아니다.
 
+### 후속 확인: PostgreSQL 서명 통과 및 서비스 스크립트
+
+- 운영 반입 경로: `/opt/netguard-recovery/check.xNNDgF/PostgreSQL-18.4-2PGDG-rhel10.2-review`.
+- ZIP 및 RPM 4개 SHA-256 검사 모두 OK. RPM 4개 모두 `Header V4 RSA/SHA256 Signature, key ID 08b40d20: OK`가 출력됐다. 이는 해당 서버에 등록된 키를 이용한 서명 검증 결과이며 짧은 키 ID 자체가 독립적인 공급자 신원 검증은 아니다.
+- 현재 설치된 AppStream server의 postuninstall에는 `mark-restart-system-units postgresql.service` 호출이 있다. PGDG 후보 패키지의 preuninstall/postuninstall에는 `postgresql-18.service` stop/try-restart 호출이 있다.
+- **후보 RPM의 제거 스크립트는 그 후보를 설치하는 즉시 실행되는 스크립트가 아니다.** 조회 결과만으로 이번 변경이 실행 중인 DB를 반드시 재시작한다거나 절대 재시작하지 않는다고 단정하지 않는다. 서비스 helper/트리거, 실제 트랜잭션과 작업 시간을 함께 검토한다. 조회 시 스크립트는 실행하지 않았다.
+
+TimescaleDB 공급자 저장소의 공개 SHA-256을 확인했다. 운영 보관본과의 대조 결과는 아직 받지 않았다.
+
+| 후보 파일 | 공급자 공개 SHA-256 |
+|---|---|
+| [timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm](https://packagecloud.io/timescale/timescaledb/packages/el/10/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm) | `5be19c958da8e34d77958365451b83b214cbcebae7351f1c098d7b513f23bd23` |
+| [timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm](https://packagecloud.io/timescale/timescaledb/packages/el/10/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm) | `7c8a0f913b16f4b878d0529db37bf9c24ffc37b1cbcd4a2ec6b79d1bba666509` |
+
+### 다음 단계: 전체 6개 패키지의 변경 예상만 조회
+
+아래는 운영 서버용 사전 조회다. 정확한 6개 파일이 모두 존재하고 체크섬이 일치해야 DNF까지 진행한다. `--assumeno` 및 `localpkg_gpgcheck=1`을 유지하며 설치/제거를 수행하지 않는다. TimescaleDB 공개 체크섬 대조는 서명 검증 성공으로 바꿔 기록하지 않으며 설치 정책 예외를 승인하는 것도 아니다. `--nogpgcheck`, `-y`, `--allowerasing`, 강제 설치 옵션을 추가하지 않는다.
+
+```bash
+sudo bash <<'SH'
+set -euo pipefail
+dir=/opt/netguard-recovery/check.xNNDgF/PostgreSQL-18.4-2PGDG-rhel10.2-review
+pg=(
+  "$dir/postgresql18-18.4-2PGDG.rhel10.2.x86_64.rpm"
+  "$dir/postgresql18-libs-18.4-2PGDG.rhel10.2.x86_64.rpm"
+  "$dir/postgresql18-server-18.4-2PGDG.rhel10.2.x86_64.rpm"
+  "$dir/postgresql18-contrib-18.4-2PGDG.rhel10.2.x86_64.rpm"
+)
+ts=(
+  /opt/offline_packages/rpm/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm
+  /opt/offline_packages/rpm/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm
+)
+for file in "$dir/SHA256SUMS.txt" "${pg[@]}" "${ts[@]}"; do
+    test -f "$file" && test -r "$file" || { echo "[STOP] Missing/unreadable: $file"; exit 1; }
+done
+cd "$dir"
+sha256sum -c SHA256SUMS.txt
+printf '%s  %s\n' \
+  '5be19c958da8e34d77958365451b83b214cbcebae7351f1c098d7b513f23bd23' "${ts[0]}" \
+  '7c8a0f913b16f4b878d0529db37bf9c24ffc37b1cbcd4a2ec6b79d1bba666509' "${ts[1]}" | sha256sum -c -
+echo '[PREVIEW ONLY] No package transaction will be applied.'
+dnf --disablerepo='*' --assumeno --setopt=localpkg_gpgcheck=1 downgrade "${pg[@]}" "${ts[@]}"
+SH
+```
+
+체크섬이 일치하지 않으면 해당 단계에서 중단한다.
+`Operation aborted`는 예상되는 비적용 결과이며 종료 코드가 0이 아니어도 임의로 재실행/강제하지 않는다. 6개 후보가 모두 예상 목록에 반영되는지, 추가 삭제/교체/의존성 문제가 있는지 출력 전체를 검토한다. 파일 누락, 2개만 표시, 서명/의존성 오류가 있으면 완전한 검토로 인정하지 않는다. 이 결과가 정상이어도 설치 승인이 아니며 DB/NetGuard 재시작은 계속 보류한다.
+
 ## 4. 영구 복구 완료 조건
 
 승인된 백업과 변경 계획을 확보한 뒤 하나의 PostgreSQL 패키지 공급 경로와 그에 맞는 TimescaleDB 버전으로 복구한다. 기존 PGDG 실행/확장 파일 복원이 우선 후보이며, 배포판 PostgreSQL로 전환하려면 별도 사전 검증이 필요하다. 현재 운영 서버에서 임의 라이브러리만 섞거나 서버 버전 변경과 확장 업그레이드를 한꺼번에 진행하지 않는다.
@@ -213,4 +263,4 @@ SH
 - [PostgreSQL dynamic_library_path](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-DYNAMIC-LIBRARY-PATH): $libdir는 빌드 시 라이브러리 디렉터리로 치환된다.
 - [TimescaleDB 업데이트/설치 경로 문제](https://www.tigerdata.com/docs/deploy/self-hosted/troubleshooting), [논리 백업](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup): DB 등록 버전과 설치 파일을 구분하고 복원 대상의 확장 버전을 확인한다.
 - [PostgreSQL pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html), [pg_basebackup](https://www.postgresql.org/docs/18/app-pgbasebackup.html).
-- 개발 PC에서는 Bash 예제 문법, 검토용 RPM의 파일 목록과 해시를 확인했다. 백업 절차 완료는 운영자의 출력으로 확인했으며 실제 복원, 운영 패키지 서명/변경 적용, DB 재시작/재부팅은 검증하지 않았다.
+- 개발 PC에서는 Bash 예제 문법, 검토용 RPM의 파일 목록과 해시를 확인했다. 백업 절차 완료와 운영 PostgreSQL RPM 서명 검증은 운영자의 출력으로 확인했다. 실제 복원, TimescaleDB 출처 대조, 전체 패키지 변경 예상/적용, DB 재시작/재부팅은 아직 검증하지 않았다.
