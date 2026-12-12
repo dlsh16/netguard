@@ -150,22 +150,52 @@ sudo dnf history info 11
 - 저장소 파일 크기, RPM magic, 내부 파일 목록, SHA-256을 확인했다. server에 원래 경로의 postgres/plpgsql.so/postgresql-18.service, client에 pg_config가 포함돼 있다.
 - RPM 서명은 Windows에서 검증하지 않았다. TimescaleDB/전체 의존성/운영 설정/백업/자동 설치 스크립트는 포함하지 않는다. 새로운 NetGuard 배포판이나 장기 운영용 보안 패치 권고가 아닌 장애 복구 검토 자료다.
 
-운영 서버의 PGDATA 밖에 승인된 경로(예: `/opt/netguard-recovery`)로 반입/압축 해제한다. 아래는 서명 검증과 변경 예상 검토만 한다. 중간 오류가 있으면 그 다음 명령으로 넘어가지 않는다.
+### 전송 경로 오류와 불완전한 변경 예상 조회 (후속 확인)
+
+운영 서버에서 기존 안내 경로로 cd가 실패했다. 개발 PC의 E: 드라이브에 준비한 ZIP은 Linux 서버에 자동 전송되지 않는다. 전송 또는 압축 해제가 누락됐거나 다른 경로를 사용한 상태이며, 실제 반입 위치는 아직 확인되지 않았다.
+
+운영자가 /opt에서 실행한 DNF 예상 조회는 PostgreSQL RPM을 읽지 못하고 TimescaleDB 2개만 표시한 뒤 `Operation aborted`로 끝났다. 이 명령으로 패키지는 변경되지 않았으나, PostgreSQL을 포함하는 복구 트랜잭션의 검증으로 볼 수 없다. 누락된 로컬 RPM이 있어도 DNF가 나머지 패키지 계산을 계속할 수 있으므로 앞으로는 정확한 파일명 전체를 먼저 확인해야 한다.
+
+**이전 DNF 예상 조회 명령은 보류한다. ZIP 안 README의 DNF 예제보다 이 최신 안내를 우선한다.** 기존 ZIP은 전송 중 혼동을 막기 위해 변경하지 않았으며 SHA-256은 아래 값 그대로다.
+
+보관 TimescaleDB 2.27.0의 `rpm -Kv` 출력은 SHA/MD5 digest OK만 있고 Signature OK가 없었다. 이 결과는 서명 검증 성공이 아니다. 무서명 여부와 공급자 출처/조직 승인 확인이 남아 있다. `rpm -Kv` 종료 코드가 0이거나 digest가 정상이더라도 유효한 서명이 확인됐다고 판단하지 않는다. [RPM 검증 설명](https://rpm.org/docs/4.20.x/man/rpmkeys.8).
+
+### 지금 실행할 범위: 반입 및 검증만
+
+1. Windows 개발 PC의 `E:\SNMP\recovery\PostgreSQL-18.4-2PGDG-rhel10.2-review.zip`을 사용 중인 승인된 SFTP 도구 또는 반입 절차로 운영 서버 `/var/tmp/`에 업로드한다. 서버에 폴더만 만드는 것으로는 RPM이 생기지 않는다.
+2. 서버에서 아래 블록 전체를 실행한다. ZIP 존재/해시를 먼저 확인하고 PGDATA 밖의 새로운 임시 검토 디렉터리에만 압축을 해제한다. 기존 파일을 덮어쓰거나 패키지/서비스를 변경하지 않는다.
+3. `[STAGED]` 경로와 RPM 검증 출력을 전달한다. 오류가 있으면 다음 작업으로 넘어가지 않는다. unzip이 없으면 인터넷 설치를 시도하지 말고 누락 사실을 알린다.
 
 ```bash
-cd /opt/netguard-recovery/PostgreSQL-18.4-2PGDG-rhel10.2-review
+sudo bash <<'SH'
+set -euo pipefail
+cd /var/tmp
+archive=PostgreSQL-18.4-2PGDG-rhel10.2-review.zip
+test -f "$archive" || { echo '[STOP] Upload the ZIP to /var/tmp first.'; exit 1; }
+printf '%s  %s\n' 'aac2a68cac5c25968868ba5deabdd3b61a2d5902d0d0b1441bb5c994dd259be7' "$archive" | sha256sum -c -
+command -v unzip >/dev/null || { echo '[STOP] unzip is not installed.'; exit 1; }
+mkdir -p /opt/netguard-recovery
+stage=$(mktemp -d /opt/netguard-recovery/check.XXXXXX)
+unzip -q "$archive" -d "$stage"
+cd "$stage/PostgreSQL-18.4-2PGDG-rhel10.2-review"
+pg=(
+  postgresql18-18.4-2PGDG.rhel10.2.x86_64.rpm
+  postgresql18-libs-18.4-2PGDG.rhel10.2.x86_64.rpm
+  postgresql18-server-18.4-2PGDG.rhel10.2.x86_64.rpm
+  postgresql18-contrib-18.4-2PGDG.rhel10.2.x86_64.rpm
+)
+for file in SHA256SUMS.txt "${pg[@]}"; do
+    test -f "$file" || { echo "[STOP] Missing file: $file"; exit 1; }
+done
 sha256sum -c SHA256SUMS.txt
-rpm -Kv ./*.rpm
-rpm -Kv /opt/offline_packages/rpm/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm /opt/offline_packages/rpm/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm
+printf '\n[STAGED] %s\n' "$PWD"
+LC_ALL=C rpm -Kv "${pg[@]}"
+SH
 ```
 
-`NOKEY`, `BAD`, 해시 불일치이면 중단한다. 임의 키 import나 `--nogpgcheck`로 우회하지 않는다. SHA 파일은 전송 무결성 확인이며 서명/승인된 PGDG 키 검증을 대체하지 않는다. 검증 성공 후 다음의 **예상 변경 계산만** 실행한다.
+`NOKEY`, `BAD`, 서명 없음, 해시 불일치이면 설치 단계로 넘어가지 않는다. 임의 키 import나 `--nogpgcheck`로 우회하지 않는다. SHA 검증은 전송 무결성 확인이며 서명/승인된 PGDG 키 검증을 대체하지 않는다. 위 블록에는 DNF 실행이 없다. 이후에는 PostgreSQL 4개 및 TimescaleDB 2개의 정확한 경로/검증 결과를 모두 확인한 뒤 변경 예상 조회를 새로 준비한다.
 
-```bash
-sudo dnf --disablerepo='*' --assumeno --setopt=localpkg_gpgcheck=1 downgrade ./postgresql18*.rpm /opt/offline_packages/rpm/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm /opt/offline_packages/rpm/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm
-```
-
-`--assumeno`를 제거하거나 `-y`를 추가하지 않는다. `Operation aborted`는 적용하지 않았다는 예상 결과이며 의존성 계산 오류도 원문 그대로 확인해야 한다. 이 명령은 PostgreSQL 4개와 운영 서버 보관 TimescaleDB 2개에 대한 사전 검토이며 실행을 승인한 복구 작업이 아니다. 기존 private-libs/다른 프로그램과의 의존성 및 파일 충돌, 패키지 스크립트의 서비스 중지 영향, 복원 시험과 점검 시간을 확인한 뒤 최종 트랜잭션을 확정한다. 의존성 계산 성공만으로 설치 후처리나 DB 복구까지 검증된 것은 아니다.
+최종 설치 전에는 private-libs/다른 프로그램과의 의존성 및 파일 충돌, 패키지 스크립트의 서비스 중지 영향, 복원 시험과 점검 시간을 확인한다. 의존성 계산 성공만으로 설치 후처리나 DB 복구까지 검증된 것은 아니다.
 
 ## 4. 영구 복구 완료 조건
 

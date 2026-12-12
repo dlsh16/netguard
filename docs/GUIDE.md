@@ -622,6 +622,7 @@ kakao_channel_token: "채널토큰"
 
 ### 운영 문서 보완 (2026-12-12, 배포 버전 v1.2.74 유지)
 
+- 반입 경로 오류 후속: PostgreSQL ZIP이 운영 서버의 안내 경로에 없어서 DNF가 TimescaleDB 2개만 계산하고 중단한 결과를 기록. 기존 DNF 예제는 보류하고 전송 안내, ZIP 고정 SHA-256 검증, 새 임시 폴더 압축 해제, RPM 정확한 파일명 사전 검사를 추가. TimescaleDB digest OK와 서명 검증 성공을 구분함. 검토용 ZIP/배포 버전/운영 패키지는 변경하지 않음.
 - DNF 상세/백업 후속 확인: 원본 PostgreSQL `18.4-2PGDG.rhel10.2`가 ID 10에서 AppStream으로 교체됐고 ID 11 TimescaleDB `%post`는 pg_config 누락으로 실패함. `[BACKUP OK] /var/tmp/netguard-db-backup.oaWs9G` 확인(실제 복원 시험 미실시). 원본 PGDG RPM 4개를 개발 PC에 검토용으로 확보하고 체크섬/파일 목록 확인, 서명/의존성 검토 절차를 [복구 문서](POSTGRESQL_SERVICE_RECOVERY.md)에 추가. 운영 설치/재시작은 미실시.
 - 추가 조회 반영: 접속 가능한 비템플릿 DB는 netguard/postgres, postgres 확장은 plpgsql 1.0. 보관 TimescaleDB 2.27.0 RPM은 `%post`에서 PGDG pg_config의 경로로 확장 파일을 배치함을 확인. 검토용 ZIP 및 `--assumeno`를 유지하는 PostgreSQL/TimescaleDB 합동 변경 예상 확인 절차를 준비했으며 실제 설치 명령은 제공하지 않음.
 - DNF 이력 ID 10(12월 4일 전체 update), ID 11(12월 12일 전체 update)을 기록하고 두 트랜잭션의 상세 조회 절차를 추가. 목록만으로 DB 패키지 교체 시점/빌드를 확정하지 않으며 전체 이력 되돌리기와 백업 미확인 상태의 재설치는 금지. 앱/Agent/DB/배포 ZIP 변경 없음.
