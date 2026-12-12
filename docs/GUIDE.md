@@ -622,6 +622,7 @@ kakao_channel_token: "채널토큰"
 
 ### 운영 문서 보완 (2026-12-12, 배포 버전 v1.2.74 유지)
 
+- 전체 사전 조회 통과: 운영 보관 TimescaleDB 2개가 공급자 공개 체크섬과 일치, DNF는 추가 설치/삭제 없이 6개 다운그레이드만 계산 후 비적용 종료. "지금" 점검 가능 응답을 기록하되 복원 시험/스냅샷 확인과 구분. 다음 단계로 해시·파일 검사 후 `rpm --test`만 수행하는 충돌 검사 절차를 추가했으며 실제 설치/DB 재시작은 아직 하지 않음.
 - PostgreSQL 반입/서명 통과: 실제 경로 `check.xNNDgF`와 RPM 4개의 키 ID 08b40d20 서명 OK를 기록. 현재/후보 server 패키지의 서비스 스크립트를 구분하고, TimescaleDB 공급자 공개 SHA-256 대조 및 전체 6개 파일의 존재/가독성 검사 후에만 수행하는 `--assumeno` 변경 예상 조회를 추가. 운영 패키지 설치/서비스 재시작은 보류.
 - 반입 경로 오류 후속: PostgreSQL ZIP이 운영 서버의 안내 경로에 없어서 DNF가 TimescaleDB 2개만 계산하고 중단한 결과를 기록. 기존 DNF 예제는 보류하고 전송 안내, ZIP 고정 SHA-256 검증, 새 임시 폴더 압축 해제, RPM 정확한 파일명 사전 검사를 추가. TimescaleDB digest OK와 서명 검증 성공을 구분함. 검토용 ZIP/배포 버전/운영 패키지는 변경하지 않음.
 - DNF 상세/백업 후속 확인: 원본 PostgreSQL `18.4-2PGDG.rhel10.2`가 ID 10에서 AppStream으로 교체됐고 ID 11 TimescaleDB `%post`는 pg_config 누락으로 실패함. `[BACKUP OK] /var/tmp/netguard-db-backup.oaWs9G` 확인(실제 복원 시험 미실시). 원본 PGDG RPM 4개를 개발 PC에 검토용으로 확보하고 체크섬/파일 목록 확인, 서명/의존성 검토 절차를 [복구 문서](POSTGRESQL_SERVICE_RECOVERY.md)에 추가. 운영 설치/재시작은 미실시.
