@@ -622,7 +622,8 @@ kakao_channel_token: "채널토큰"
 
 ### 운영 문서 보완 (2026-12-12, 배포 버전 v1.2.74 유지)
 
-- `/usr/pgsql-18/bin/postgres (deleted)` / 디스크 18.7 상태에 대한 [DB 백업·NetGuard 임시 기동·영구 복구 전 조사](POSTGRESQL_SERVICE_RECOVERY.md) 추가. 기존 DB를 중지하지 않으며 자동 기동 미복구 및 재부팅 금지 주의 사항을 명시. 개발 PC 문법/fixture 검증만 수행하며 운영 적용은 별도 확인 필요.
+- **후속 로그 반영:** NetGuard active 상태에서도 `plpgsql` 누락으로 Agent metrics 저장 실패. PGDG 18.4 실행 경로와 배포판 18.7 파일 경로, TimescaleDB DB 등록 2.27.0과 패키지 2.32.3 혼재를 기록. 이전 임시 기동 블록은 보류하고 [백업 전용 절차와 원본 RPM 확인](POSTGRESQL_SERVICE_RECOVERY.md)으로 대체. 로컬 PGDG RPM 18.3을 즉시 설치하지 않으며 앱/DB 구조/Agent 변경은 없음.
+- 초기에는 `/usr/pgsql-18/bin/postgres (deleted)` / 디스크 18.7 상태에 대한 임시 기동 절차를 안내했으나, 후속 `plpgsql` 저장 실패가 확인되어 해당 블록은 보류했다. 현재는 [백업 전용·원본 빌드 확인 절차](POSTGRESQL_SERVICE_RECOVERY.md)를 따른다. DB 재시작/재부팅 및 자동 기동 복구 검증은 아직 수행하지 않았다.
 - PostgreSQL 서비스 정의 누락과 실행 상태를 구분하는 진단 절차 추가. 확인된 기존 데이터 경로와 신규 서비스의 기본 경로 불일치에 대한 주의 사항 기록.
 - `docs/OPERATIONS_ROCKY.md`, `docs/INSTALL_ROCKY.md`, `docs/GUIDE.md` 변경. 애플리케이션/Agent/DB/배포 ZIP은 변경하지 않음. 운영 복구는 실제 실행 바이너리와 서비스 정의 확인 후 진행.
 

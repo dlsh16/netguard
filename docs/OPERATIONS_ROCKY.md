@@ -28,7 +28,7 @@ sudo -u netguard test -w /opt/netguard/data/security_reports && echo writable
 
 ## PostgreSQL 서비스 의존성 오류
 
-> 추가 확인: `/usr/pgsql-18/bin/postgres (deleted)`인 18.4가 실행 중이고 디스크의 `/usr/bin/postgres`는 18.7이었다. [DB 백업 후 NetGuard만 임시 복구](POSTGRESQL_SERVICE_RECOVERY.md)를 따른다. DB 재시작/재부팅과 영구 서비스 전환은 확장 호환성 검증 전 수행하지 않는다.
+> **추가 장애 확인:** `plpgsql` 로딩 실패로 Agent 데이터 저장이 실패한다. 실행 DB는 PGDG 경로의 18.4, 디스크는 배포판 18.7이며 TimescaleDB 등록 2.27.0/패키지 2.32.3이 혼재한다. 이전 의존성 제거/임시 기동 절차는 보류하고 [백업·DB 패키지 복구](POSTGRESQL_SERVICE_RECOVERY.md)를 먼저 따른다. PostgreSQL 재시작/재부팅/임의 확장 갱신은 하지 않는다.
 
 `Failed to start netguard.service: Unit postgresql-18.service not found`는 NetGuard의 systemd 의존 서비스 정의를 찾지 못한 오류다. DB 인증 실패나 장비 데이터 삭제를 의미하지 않는다. 설치 예제는 PGDG PostgreSQL 18 신규 설치를 전제로 하므로 기존 운영 서버에 그대로 덮어쓰지 않는다.
 
