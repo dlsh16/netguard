@@ -50,6 +50,15 @@ async def init_db():
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.76','신규 설치 안전장치 및 DB 복구 도구','v1.2.75 폐기 유지. Agent 수집 기능 변경 없음',
+                    $1::jsonb,'system','2026-12-12'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.76')''',
+                json.dumps(['scripts/recover_postgresql_pgdg.sh: 확인된 운영 장애 전용 원상 복구, 기존 DB/설정 보존',
+                            'scripts/install_rocky.sh, install_windows.ps1, bootstrap_server.py: 신규 전용 설치, 기존 DB 덮어쓰기 차단',
+                            'deploy/systemd/netguard.service: 자동 시작, 단일 worker, 설정 저장 디렉터리 권한',
+                            'scripts/collect_python_wheels.py, build_release.py: OS별 오프라인 의존성 및 날짜별 ZIP',
+                            'docs: Windows/Rocky 설치·운영 및 복구 안내 갱신. 사용자 요청으로 실행 테스트 미실시'],ensure_ascii=False))
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.74','점검 HTML 및 RSS 보안 업데이트 권고','중앙 서버·웹 갱신, Agent 변경 없음',
                     $1::jsonb,'system','2026-11-30'::timestamptz
                 WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.74')''',
