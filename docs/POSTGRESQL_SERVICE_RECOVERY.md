@@ -2,6 +2,8 @@
 
 갱신일: 2026-12-12. NetGuard 배포 버전 v1.2.74 유지. 운영 서버에 직접 적용한 상태가 아니다.
 
+> **현재 검토 방향:** 운영자가 구버전 복구 검사 통과 후 업데이트 버전 유지 가능 여부를 질문했다. PostgreSQL 18.7 / TimescaleDB 2.32.x 운영은 가능한 경로이며 18.4 / 2.27.0으로 내리는 것이 필수는 아니다. 구버전 실제 적용 스크립트 작성/실행은 보류하고 아래 "업데이트 버전 유지안"을 우선 검토한다. 기존 검토용 ZIP과 테스트 예제는 과거 원상복구 후보의 기록이며 신버전 적용에 재사용하지 않는다.
+
 > **이전 임시 기동 절차 보류:** 추가 로그에서 `could not access file "plpgsql"`에 의한 Agent 데이터 저장 실패가 확인됐다. 이 문서의 이전판 2번 의존성 제거/기동 블록은 더 이상 실행하지 않는다. 이미 적용했다면 DB 재시작이나 서비스 설정 원복을 반복하지 말고 아래 백업과 패키지 복구를 먼저 진행한다.
 
 ## 확인된 상태
@@ -255,7 +257,7 @@ SH
 
 운영자는 점검 가능 시간 질문에 "지금"이라고 답했다. 이는 지금 점검할 수 있다는 응답으로 기록하며, 별도 서버 복원 시험/일관성 보장 스냅샷 확보 여부까지 확인된 것으로 해석하지 않는다. 현재 복구 대비 증거는 `/var/tmp/netguard-db-backup.oaWs9G`의 논리 백업 생성 완료이고 실제 복원은 미검증이다.
 
-### 다음 단계: 설치하지 않는 RPM 파일 충돌 검사
+### 완료한 구버전 후보 RPM 파일 충돌 검사
 
 [RPM의 --test](https://rpm.org/docs/4.20.x/man/rpm.8)는 설치하지 않고 충돌 가능성을 검사한다. 아래 블록은 정확한 6개 파일과 해시를 재확인한 후 `rpm --test --upgrade --oldpackage`만 실행한다. `--test`를 제거하지 않으며 `--force`, `--replacefiles`, `--nodeps`, `--nosignature`를 추가하지 않는다. 설치 스크립트나 DB 정상 동작을 검증하는 시험은 아니다.
 
@@ -288,7 +290,29 @@ SH
 
 `[RPM TEST OK]`는 RPM 테스트가 종료 코드 0으로 끝난 경우만 출력한다. 오류가 있으면 강제 옵션을 붙이지 말고 출력 전체를 보관한다. 통과하더라도 자동으로 설치하지 않으며 복구 대비책, 무서명 패키지의 조직 승인/검증 정책, 서비스 중단·재기동 순서를 포함한 실제 적용 계획은 별도 확정한다. 현재 단계에는 서비스 중지/재시작, 패키지 적용, DB 구조 변경 명령이 없다.
 
-## 4. 영구 복구 완료 조건
+후속 출력에서 모든 체크섬 검사와 RPM 테스트가 성공하고 `[RPM TEST OK] No package changes applied.`가 표시됐다. 이는 18.4 / 2.27.0 후보 6개에 대한 검사 완료이며 아직 실제 설치는 하지 않았다. 운영자는 이후 즉시 복구를 요청했으나 곧이어 업데이트 버전으로 운영 가능한지 질문하여 구버전 실제 적용은 진행하지 않았다.
+
+## 4. 업데이트 버전 유지안
+
+### 가능 여부와 장애 원인
+
+업데이트 버전으로 운영할 수 있다. 기존 구버전안은 장애 이전 빌드/확장 버전으로 되돌리는 임시 복구 후보였으며, 신버전이 NetGuard와 비호환이라고 판정한 결과가 아니다. 현재 확인된 직접 문제는 PGDG 실행 프로세스와 AppStream 설치 파일의 경로/서비스 혼재, TimescaleDB 패키지 후처리 실패, DB 등록 확장 버전과 디스크 패키지 버전의 불일치다.
+
+PostgreSQL 18.4에서 18.7로의 변경은 동일 major 18의 minor 업데이트다. PostgreSQL 공식 문서는 같은 major 내 저장 형식의 호환성을 설명한다. 따라서 PostgreSQL 자체의 버전 변경 때문에 initdb나 pg_upgrade가 필요한 상황은 아니다. 다만 확장 모듈 호환성과 패키지 공급원 전환까지 자동 검증되는 것은 아니다. [PostgreSQL 업데이트 문서](https://www.postgresql.org/docs/18/upgrading.html).
+
+TimescaleDB 공식 지원표는 2.32.x와 PostgreSQL 18 조합을 지원한다. 이는 운영 DB의 2.27.0에서 2.32.3으로 즉시 직행할 수 있다는 검증을 대신하지 않는다. 해당 릴리스 주의사항과 실제 제공되는 확장 SQL 업그레이드 경로를 확인해야 한다. [TimescaleDB 지원표/업데이트 절차](https://www.tigerdata.com/docs/deploy/self-hosted/upgrades/minor-upgrade).
+
+### 권장 후보와 남은 확인
+
+1. PostgreSQL은 18.7을 유지하되 client/libs/server/contrib를 하나의 PGDG 빌드로 통일하는 후보를 우선 검토한다. [공식 RHEL 10.3 x86_64 저장소](https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-10.3-x86_64/)에서 네 패키지의 `18.7-1PGDG.rhel10.3` 존재를 확인했다. 아직 신규 RPM 묶음을 내려받거나 운영 서명/의존성/파일 충돌 검사를 수행하지 않았다.
+2. 원래 서비스명 `postgresql-18.service`와 데이터 경로 `/var/lib/pgsql/18/data`를 보존하는 구성을 우선한다. 배포판 기본 경로 `/var/lib/pgsql/data`에 새 클러스터를 만들지 않는다. PGDG 18.7 후보 패키지의 실제 파일/서비스 정의를 확인한 뒤 적용을 결정한다.
+3. TimescaleDB는 현재 설치된 2.32.3을 목표 후보로 검토하되, PGDG 경로의 로더/라이브러리/확장 SQL 배치와 DB별 업그레이드 경로를 함께 확인한다. 패키지만 재설치한다고 DB 등록 버전 2.27.0이 자동으로 갱신되지는 않는다. 복구 파일 및 지원 경로 확인 전에 ALTER EXTENSION을 실행하지 않는다.
+4. 새 조합은 앞서 검사한 구버전 6개와 다른 트랜잭션이다. 별도 체크섬/서명, 의존성 계산, RPM 테스트, 점검 시간과 백업 복구 대비를 확인해야 한다. 기존 테스트 통과 결과를 신버전 조합에 적용하지 않는다.
+5. 복구 후에는 PostgreSQL 패키지가 AppStream/PGDG 사이에서 의도치 않게 교체되지 않도록 저장소별 패키지 선택 정책을 검토한다. 전체 DNF 이력 되돌리기나 다른 OS/OpenSSL 보안 업데이트의 일괄 취소를 하지 않는다.
+
+이 항목은 운영 가능성과 권장 구성의 설명이며 업데이트 적용 완료를 의미하지 않는다. 현재 추가 패키지 설치/서비스 중지/DB 구조 변경은 없고 NetGuard 애플리케이션 버전은 v1.2.74 그대로다.
+
+## 5. 영구 복구 완료 조건
 
 승인된 백업과 변경 계획을 확보한 뒤 하나의 PostgreSQL 패키지 공급 경로와 그에 맞는 TimescaleDB 버전으로 복구한다. 기존 PGDG 실행/확장 파일 복원이 우선 후보이며, 배포판 PostgreSQL로 전환하려면 별도 사전 검증이 필요하다. 현재 운영 서버에서 임의 라이브러리만 섞거나 서버 버전 변경과 확장 업그레이드를 한꺼번에 진행하지 않는다.
 
@@ -304,4 +328,4 @@ SH
 - [PostgreSQL dynamic_library_path](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-DYNAMIC-LIBRARY-PATH): $libdir는 빌드 시 라이브러리 디렉터리로 치환된다.
 - [TimescaleDB 업데이트/설치 경로 문제](https://www.tigerdata.com/docs/deploy/self-hosted/troubleshooting), [논리 백업](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup): DB 등록 버전과 설치 파일을 구분하고 복원 대상의 확장 버전을 확인한다.
 - [PostgreSQL pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html), [pg_basebackup](https://www.postgresql.org/docs/18/app-pgbasebackup.html).
-- 개발 PC에서는 Bash 예제 문법, 검토용 RPM의 파일 목록과 해시를 확인했다. 운영자의 출력으로 백업 생성, PostgreSQL RPM 서명, TimescaleDB 공급자 체크섬 대조, 전체 6개 패키지 변경 예상 결과를 확인했다. RPM 파일 충돌 검사, 실제 복원, 패키지 적용, DB 재시작/재부팅은 아직 검증하지 않았다.
+- 개발 PC에서는 Bash 예제 문법, 검토용 RPM의 파일 목록과 해시를 확인했다. 운영자의 출력으로 백업 생성, 구버전 후보 PostgreSQL RPM 서명, TimescaleDB 공급자 체크섬 대조, 6개 패키지 변경 예상 및 RPM 테스트 통과를 확인했다. 신버전 후보 조합 검증, 실제 복원, 패키지 적용, DB 재시작/재부팅은 아직 수행하지 않았다.
