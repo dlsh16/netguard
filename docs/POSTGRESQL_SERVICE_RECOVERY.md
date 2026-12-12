@@ -100,6 +100,25 @@ sudo dnf history list
 
 관련 설치/교체 트랜잭션 ID를 확인한 뒤 해당 ID의 `dnf history info` 출력에서 제거된 postgresql18-server의 전체 NEVRA를 확인한다. 임의로 마지막 트랜잭션이 DB 변경이라고 가정하지 않는다. 조회만 수행하며 history undo를 실행하지 않는다.
 
+### 확인된 DNF 이력 (2026-12-12)
+
+| ID | 실행 시각 | 명령 / 확인 범위 |
+|---|---|---|
+| 5 | 2026-05-14 09:15 | PGDG PostgreSQL 18.3 오프라인 RPM localinstall |
+| 6 | 2026-05-14 09:15 | TimescaleDB 2.27.0 오프라인 RPM localinstall |
+| 9 | 2026-12-04 02:09 | openssl / openssl-libs upgrade |
+| 10 | 2026-12-04 02:11 | 전체 update, Altered 542, 경고/오류 출력 표시 |
+| 11 | 2026-12-12 15:20 | 전체 update, Altered 60, 경고/오류 출력 표시 |
+
+이 목록은 전체 업데이트 실행 사실만 확인한다. PostgreSQL과 TimescaleDB가 각각 어느 트랜잭션에서 어떤 빌드로 바뀌었는지는 아직 확정하지 않는다. `Action(s)`의 E는 패키지 삭제 작업, `Altered` 뒤 E는 경고/오류 출력 기록이므로 서로 구분한다. EE 표시만으로 전체 트랜잭션 실패나 장애 원인을 단정하지 않는다. [DNF history 명령/표시 정의](https://dnf.readthedocs.io/en/latest/command_ref.html#history-command).
+
+```bash
+sudo dnf history info 10
+sudo dnf history info 11
+```
+
+위 두 명령의 Packages Altered와 경고/오류 상세에서 postgresql18-server/client/libs/private-libs 및 timescaledb 관련 변경 전·후 NEVRA와 공급원을 확인한다. `history undo`는 해당 트랜잭션의 다른 OS 패키지 변경까지 대상으로 하므로 실행하지 않는다. 백업의 `[BACKUP OK]` 또는 실패 원문도 아직 확인되지 않았으므로 패키지 복구 단계로 넘어가지 않는다.
+
 [PGDG 공식 RHEL 10 x86_64 목록](https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-10-x86_64/)에서 2026-12-12 확인한 원본 후보:
 
 - PostgreSQL 18.4-1PGDG.rhel10.1.x86_64 (server/client/libs/contrib).

@@ -622,6 +622,7 @@ kakao_channel_token: "채널토큰"
 
 ### 운영 문서 보완 (2026-12-12, 배포 버전 v1.2.74 유지)
 
+- DNF 이력 ID 10(12월 4일 전체 update), ID 11(12월 12일 전체 update)을 기록하고 두 트랜잭션의 상세 조회 절차를 추가. 목록만으로 DB 패키지 교체 시점/빌드를 확정하지 않으며 전체 이력 되돌리기와 백업 미확인 상태의 재설치는 금지. 앱/Agent/DB/배포 ZIP 변경 없음.
 - **후속 로그 반영:** NetGuard active 상태에서도 `plpgsql` 누락으로 Agent metrics 저장 실패. PGDG 18.4 실행 경로와 배포판 18.7 파일 경로, TimescaleDB DB 등록 2.27.0과 패키지 2.32.3 혼재를 기록. 이전 임시 기동 블록은 보류하고 [백업 전용 절차와 원본 RPM 확인](POSTGRESQL_SERVICE_RECOVERY.md)으로 대체. 로컬 PGDG RPM 18.3을 즉시 설치하지 않으며 앱/DB 구조/Agent 변경은 없음.
 - 초기에는 `/usr/pgsql-18/bin/postgres (deleted)` / 디스크 18.7 상태에 대한 임시 기동 절차를 안내했으나, 후속 `plpgsql` 저장 실패가 확인되어 해당 블록은 보류했다. 현재는 [백업 전용·원본 빌드 확인 절차](POSTGRESQL_SERVICE_RECOVERY.md)를 따른다. DB 재시작/재부팅 및 자동 기동 복구 검증은 아직 수행하지 않았다.
 - PostgreSQL 서비스 정의 누락과 실행 상태를 구분하는 진단 절차 추가. 확인된 기존 데이터 경로와 신규 서비스의 기본 경로 불일치에 대한 주의 사항 기록.
