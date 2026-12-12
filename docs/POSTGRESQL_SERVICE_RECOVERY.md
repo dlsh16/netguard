@@ -20,11 +20,12 @@
 | 설치 TimescaleDB 패키지 | 2.32.3, /usr/lib64/timescaledb-pg18 및 timescaledb-loader-pg18 |
 | PostgreSQL 패키지 공급원 | server/private-libs 등은 배포판 빌드, libs는 18.7-1PGDG.rhel10.3 |
 | 보관 RPM | PostgreSQL 18.3-1PGDG.rhel10.1, TimescaleDB 2.27.0 |
-| 백업 | 사용자 응답: 실패 또는 성공 여부 불명. 유효 백업으로 간주하지 않음 |
+| 백업 | `[BACKUP OK] /var/tmp/netguard-db-backup.oaWs9G` 확인. 논리 덤프/목록/역할/설정 백업 완료, 실제 복원 시험은 미실시 |
+| 접속 가능한 비템플릿 DB | netguard, postgres. postgres DB의 확장은 plpgsql 1.0만 조회됨 |
 
 `pg_extension`의 버전은 DB 등록 메타데이터다. `plpgsql 1.0` 행이 있어도 해당 공유 라이브러리가 존재하거나 로딩 가능한 것은 아니다. TimescaleDB 패키지 2.32.3만으로 DB 확장까지 갱신됐다고 판단하지 않는다. 현재 실제 로딩된 TimescaleDB 바이너리 버전은 별도 확인 대상이다.
 
-기존 바이너리/서비스/라이브러리가 교체되었으나 이전 프로세스가 계속 실행되는 상태다. 패키지를 변경한 명령/담당자와 트랜잭션은 아직 확인되지 않았다. 프로세스가 active인 것과 조회/저장이 정상인 것은 다르다. 실제 DB 파일 손실이나 손상 여부도 이 로그만으로 단정하지 않는다.
+기존 바이너리/서비스/라이브러리가 교체되었으나 이전 프로세스가 계속 실행되는 상태다. 패키지 교체는 DNF ID 10/11의 전체 update 이력으로 확인됐다. 프로세스가 active인 것과 조회/저장이 정상인 것은 다르다. 실제 DB 파일 손실이나 손상 여부도 이 로그만으로 단정하지 않는다.
 
 ## 금지 사항 및 복구 순서
 
@@ -85,6 +86,12 @@ SH
 
 **[BACKUP OK] 출력과 정상 종료를 함께 확인한다.** 파일이 존재하거나 크기가 0보다 크다는 사실만으로 성공이라 판단하지 않는다. 실패한 .incomplete 파일은 정상 덤프와 구분한다. 목록 확인은 전체 데이터 복원 시험을 대체하지 않는다.
 
+### 확인된 백업 결과
+
+운영자가 실행한 블록에서 `[BACKUP OK] /var/tmp/netguard-db-backup.oaWs9G`가 출력됐다. `set -e` 블록에서 pg_dump, pg_restore 목록 확인, 역할/설정 파일 보관 단계가 완료된 것으로 확인한다. 동일 백업을 반복 생성할 필요는 없다. 승인된 영구 백업 저장소에도 보관한다.
+
+`continuous_agg` 순환 외래키 경고는 기록하되 백업 실패와 구분한다. 사용한 명령은 `pg_dump -Fc` 전체 DB 덤프였으며 `--data-only`가 아니었다. 경고를 없애기 위해 운영 DB의 제약조건/트리거를 삭제하거나 비활성화하지 않는다. TimescaleDB 2.27.0 및 호환 PostgreSQL의 별도 검증 환경에서 실제 복원을 시험하기 전에는 복원 보장으로 표현하지 않는다.
+
 백업 실패 시 오류 원문과 출력된 폴더 경로만 전달하고 다음 패키지 설치로 넘어가지 않는다. 논리 백업이 라이브러리 오류로 막히면 DBA와 물리 백업(pg_basebackup) 또는 DB 일관성이 보장되는 승인된 스냅샷을 검토한다. pg_basebackup은 클러스터 전체를 복사하고 replication 접속 허용, WAL sender, 저장 공간이 필요하므로 이 조건을 확인하기 전 실행/설정 변경하지 않는다. 실행 중인 PGDATA를 단순 cp로 복사한 것은 일관된 백업으로 간주하지 않는다.
 
 ## 3. 원본 빌드 및 패키지 확인
@@ -110,21 +117,55 @@ sudo dnf history list
 | 10 | 2026-12-04 02:11 | 전체 update, Altered 542, 경고/오류 출력 표시 |
 | 11 | 2026-12-12 15:20 | 전체 update, Altered 60, 경고/오류 출력 표시 |
 
-이 목록은 전체 업데이트 실행 사실만 확인한다. PostgreSQL과 TimescaleDB가 각각 어느 트랜잭션에서 어떤 빌드로 바뀌었는지는 아직 확정하지 않는다. `Action(s)`의 E는 패키지 삭제 작업, `Altered` 뒤 E는 경고/오류 출력 기록이므로 서로 구분한다. EE 표시만으로 전체 트랜잭션 실패나 장애 원인을 단정하지 않는다. [DNF history 명령/표시 정의](https://dnf.readthedocs.io/en/latest/command_ref.html#history-command).
+후속 상세 이력으로 아래 변경을 확인했다. `Action(s)`의 E는 패키지 삭제 작업, `Altered` 뒤 E는 경고/오류 출력 기록이므로 서로 구분한다. 두 트랜잭션의 Return-Code는 Success였지만 ID 11의 TimescaleDB 후처리는 실패했다. 이력 요약의 Success만으로 모든 설치 후처리가 성공했다고 보지 않는다. [DNF history 명령/표시 정의](https://dnf.readthedocs.io/en/latest/command_ref.html#history-command).
 
 ```bash
 sudo dnf history info 10
 sudo dnf history info 11
 ```
 
-위 두 명령의 Packages Altered와 경고/오류 상세에서 postgresql18-server/client/libs/private-libs 및 timescaledb 관련 변경 전·후 NEVRA와 공급원을 확인한다. `history undo`는 해당 트랜잭션의 다른 OS 패키지 변경까지 대상으로 하므로 실행하지 않는다. 백업의 `[BACKUP OK]` 또는 실패 원문도 아직 확인되지 않았으므로 패키지 복구 단계로 넘어가지 않는다.
+이미 두 상세 이력을 받았으므로 반복 조회할 필요가 없다. `history undo`는 해당 트랜잭션의 다른 OS 패키지 변경까지 대상으로 하므로 실행하지 않는다.
 
-[PGDG 공식 RHEL 10 x86_64 목록](https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-10-x86_64/)에서 2026-12-12 확인한 원본 후보:
+확정된 변경:
 
-- PostgreSQL 18.4-1PGDG.rhel10.1.x86_64 (server/client/libs/contrib).
-- PostgreSQL 18.4-2PGDG.rhel10.2.x86_64 (server/client/libs/contrib).
+- ID 10: postgresql18, postgresql18-server, postgresql18-contrib가 `18.4-2PGDG.rhel10.2`에서 AppStream `18.7-1.el10_3`로 교체됨. postgresql18-private-libs가 추가됨.
+- ID 10: postgresql18-libs는 PGDG 공급원을 유지하며 `18.4-2PGDG.rhel10.2`에서 `18.7-1PGDG.rhel10.2`로 변경됨.
+- ID 10: TimescaleDB 본체/로더 패키지 `2.27.2`에서 `2.32.2`로 변경됨. **DB 등록 버전 2.27.0과 패키지 버전 2.27.2는 구분한다.**
+- ID 11: PGDG libs가 `18.7-1PGDG.rhel10.3`으로 갱신됨. TimescaleDB 본체/로더가 `2.32.3`으로 갱신됐으나 `/usr/pgsql-18/bin/pg_config` 없음으로 두 `%post`가 exit status 1로 실패함.
 
-아직 어떤 후보가 원래 설치 빌드였는지 확정하지 않았고 RPM을 다운로드/서명 검증/설치하지 않았다. 인터넷이 허용된 준비 PC에서 조직 승인 후 원본 빌드에 맞는 묶음을 확보하고 서명/체크섬을 검증하여 반입한다. 파일명/버전만 같다고 원본과 동일한 패키지라고 단정하지 않는다. 보관 중인 TimescaleDB 2.27.0 RPM도 패키지 목록/서명/원래 설치 경로를 확인한다.
+### 확인된 TimescaleDB 설치 후처리
+
+운영자가 보관 RPM 2.27.0 본체/로더에 대해 `rpm -qpl`과 `rpm -qp --scripts`를 조회했다. RPM 파일 목록에는 `/usr/lib64/timescaledb-pg18/` 및 `/usr/lib64/timescaledb-loader-pg18/`가 표시된다. 이 목록만으로 `/usr/pgsql-18/lib`용 패키지가 아니라고 판단하지 않는다.
+
+두 `%post` 스크립트는 `/usr/pgsql-18/bin/pg_config`가 없으면 종료 코드 1로 실패한다. 존재하면 `--pkglibdir` 및 `--sharedir` 출력 경로에 버전별 라이브러리/로더, 확장 SQL/control 파일을 `install`로 배치한다. 따라서 PGDG pg_config 복구와 TimescaleDB 패키지 후처리의 성공을 함께 검증해야 한다. 출력된 스크립트를 직접 실행하거나 최신 2.32.3 라이브러리를 수동 복사하는 방식으로 우회하지 않는다.
+
+조회 가능한 비템플릿 DB는 netguard/postgres이며 postgres에는 plpgsql 1.0만 등록돼 있다. netguard의 TimescaleDB 등록 버전은 2.27.0이다. 이 조회는 postgres 내부의 사용자 테이블 유무나 전체 클러스터 백업 성공을 보장하지 않는다.
+
+### 확보한 원본 PostgreSQL 검토 자료
+
+원래 PostgreSQL 빌드는 **18.4-2PGDG.rhel10.2.x86_64**로 확정됐다. [PGDG 공식 RHEL 10.2 x86_64 저장소](https://download.postgresql.org/pub/repos/yum/18/redhat/rhel-10.2-x86_64/)에서 client/libs/server/contrib RPM 4개를 개발 PC로 내려받았다.
+
+- 폴더: `E:\SNMP\recovery\PostgreSQL-18.4-2PGDG-rhel10.2-review`
+- 검토용 ZIP: `E:\SNMP\recovery\PostgreSQL-18.4-2PGDG-rhel10.2-review.zip`
+- 저장소 파일 크기, RPM magic, 내부 파일 목록, SHA-256을 확인했다. server에 원래 경로의 postgres/plpgsql.so/postgresql-18.service, client에 pg_config가 포함돼 있다.
+- RPM 서명은 Windows에서 검증하지 않았다. TimescaleDB/전체 의존성/운영 설정/백업/자동 설치 스크립트는 포함하지 않는다. 새로운 NetGuard 배포판이나 장기 운영용 보안 패치 권고가 아닌 장애 복구 검토 자료다.
+
+운영 서버의 PGDATA 밖에 승인된 경로(예: `/opt/netguard-recovery`)로 반입/압축 해제한다. 아래는 서명 검증과 변경 예상 검토만 한다. 중간 오류가 있으면 그 다음 명령으로 넘어가지 않는다.
+
+```bash
+cd /opt/netguard-recovery/PostgreSQL-18.4-2PGDG-rhel10.2-review
+sha256sum -c SHA256SUMS.txt
+rpm -Kv ./*.rpm
+rpm -Kv /opt/offline_packages/rpm/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm /opt/offline_packages/rpm/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm
+```
+
+`NOKEY`, `BAD`, 해시 불일치이면 중단한다. 임의 키 import나 `--nogpgcheck`로 우회하지 않는다. SHA 파일은 전송 무결성 확인이며 서명/승인된 PGDG 키 검증을 대체하지 않는다. 검증 성공 후 다음의 **예상 변경 계산만** 실행한다.
+
+```bash
+sudo dnf --disablerepo='*' --assumeno --setopt=localpkg_gpgcheck=1 downgrade ./postgresql18*.rpm /opt/offline_packages/rpm/timescaledb-2-postgresql-18-2.27.0-0.el10.x86_64.rpm /opt/offline_packages/rpm/timescaledb-2-loader-postgresql-18-2.27.0-0.el10.x86_64.rpm
+```
+
+`--assumeno`를 제거하거나 `-y`를 추가하지 않는다. `Operation aborted`는 적용하지 않았다는 예상 결과이며 의존성 계산 오류도 원문 그대로 확인해야 한다. 이 명령은 PostgreSQL 4개와 운영 서버 보관 TimescaleDB 2개에 대한 사전 검토이며 실행을 승인한 복구 작업이 아니다. 기존 private-libs/다른 프로그램과의 의존성 및 파일 충돌, 패키지 스크립트의 서비스 중지 영향, 복원 시험과 점검 시간을 확인한 뒤 최종 트랜잭션을 확정한다. 의존성 계산 성공만으로 설치 후처리나 DB 복구까지 검증된 것은 아니다.
 
 ## 4. 영구 복구 완료 조건
 
@@ -142,4 +183,4 @@ sudo dnf history info 11
 - [PostgreSQL dynamic_library_path](https://www.postgresql.org/docs/18/runtime-config-client.html#GUC-DYNAMIC-LIBRARY-PATH): $libdir는 빌드 시 라이브러리 디렉터리로 치환된다.
 - [TimescaleDB 업데이트/설치 경로 문제](https://www.tigerdata.com/docs/deploy/self-hosted/troubleshooting), [논리 백업](https://www.tigerdata.com/docs/deploy/self-hosted/backup-and-restore/logical-backup): DB 등록 버전과 설치 파일을 구분하고 복원 대상의 확장 버전을 확인한다.
 - [PostgreSQL pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html), [pg_basebackup](https://www.postgresql.org/docs/18/app-pgbasebackup.html).
-- 개발 PC에서는 Bash 예제 문법과 백업 전용 범위를 확인했다. 운영 백업 성공/패키지 복구/재부팅은 아직 검증하지 않았다.
+- 개발 PC에서는 Bash 예제 문법, 검토용 RPM의 파일 목록과 해시를 확인했다. 백업 절차 완료는 운영자의 출력으로 확인했으며 실제 복원, 운영 패키지 서명/변경 적용, DB 재시작/재부팅은 검증하지 않았다.
