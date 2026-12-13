@@ -708,26 +708,42 @@ sudo journalctl -u netguard --since today
 
 ## 10. 방화벽 및 SELinux 설정
 
-### 10.1 firewalld 설정
+<a id="netguard-web-access"></a>
+
+### 10.1 서버 내부에서만 웹 접속이 되는 경우 (Rocky 10.2 포함)
+
+서버 주소를 먼저 확인한다. 아래는 NetGuard에 직접 접속하는 구성이다. TLS 프록시를 사용하는 환경은 승인된 프록시 경로를 확인한다.
 
 ```bash
-# 대시보드 포트 허용
-sudo firewall-cmd --permanent --add-port=8000/tcp
-
-# SNMP Trap 수신 (선택)
-sudo firewall-cmd --permanent --add-port=162/udp
-
-# 내부망에서만 허용 (보안 강화)
-sudo firewall-cmd --permanent --zone=internal \
-    --add-source=192.168.1.0/24
-sudo firewall-cmd --permanent --zone=internal \
-    --add-port=8000/tcp
-
-sudo firewall-cmd --reload
-
-# 확인
-sudo firewall-cmd --list-all
+hostname -I
+systemctl is-active netguard firewalld
+curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8000/health
+echo
+sudo ss -lntp 'sport = :8000'
+sudo firewall-cmd --get-active-zones
+sudo firewall-cmd --zone=public --list-all
 ```
+
+로컬 응답이 `"status":"ok"`이고 `0.0.0.0:8000`에서 수신 중일 때만 다음 단계로 간다. 로컬에서도 실패하면 먼저 `sudo journalctl -u netguard -n 60 --no-pager`를 확인한다. 아래는 수신 인터페이스가 public 영역에 속하고, 해당 출발지를 이미 허용하는 규칙이 없을 때의 예다. 다른 영역이면 실제 적용 영역을 사용한다.
+
+1. 현지 Windows PC에서 `Test-NetConnection SERVER_IP -Port 8000`으로 출발지와 TCP 연결 상태를 확인한다. `SERVER_IP`는 서버 IPv4다. 이미 연결되면 규칙을 추가하지 말고 URL, 프록시, HTTP 응답을 확인한다.
+2. 서버에서 `PC_IP`를 승인된 **접속 PC 한 대**의 IPv4로 바꾼다. NAT 환경이면 서버가 보는 출발지와 공유 범위를 확인한다. 서버 주소나 임의의 전체 대역을 넣지 않는다.
+
+```bash
+rule='rule family="ipv4" source address="PC_IP/32" port port="8000" protocol="tcp" accept'
+sudo firewall-cmd --zone=public --add-rich-rule="$rule"
+```
+
+3. 현지 PC에서 `curl.exe --noproxy "*" --max-time 5 http://SERVER_IP:8000/health`와 브라우저 `http://SERVER_IP:8000/`를 확인한다. 상태가 정상이고 로그인 화면이 보이면 **같은 서버 셸**에서 해당 규칙만 영구 저장한다.
+
+```bash
+sudo firewall-cmd --permanent --zone=public --add-rich-rule="$rule"
+sudo firewall-cmd --permanent --zone=public --query-rich-rule="$rule"
+```
+
+4. 영구 저장 전 테스트가 실패하면 이번에 새로 추가한 규칙만 `sudo firewall-cmd --zone=public --remove-rich-rule="$rule"`로 회수한다. PC의 실제 출발지, 사내망 라우팅 및 구간 방화벽의 TCP 8000 정책을 확인한다. 브라우저만 실패하면 HTTPS 강제 전환이나 프록시를 확인한다.
+
+적용 중인 규칙과 영구 규칙은 별개다. 이 절차에는 방화벽 reload, DB·NetGuard 재시작, SELinux 해제, DB 포트 외부 개방이 필요 없다. Agent도 접속하려면 승인된 출발지에 대해 별도로 확인한다. [firewall-cmd 공식 문서](https://firewalld.org/documentation/man-pages/firewall-cmd.html)
 
 ### 10.2 SELinux 설정
 

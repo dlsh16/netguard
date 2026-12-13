@@ -67,7 +67,7 @@ sudo -u postgres /usr/pgsql-18/bin/psql -X -d netguard -c 'SHOW data_directory; 
 
 두 서비스가 각각 enabled/active이고 health에 `status: ok`와 `1.2.78`이 표시되는지 확인한다. 기존 운영 데이터를 자동 복제하지 않으므로 장비를 등록하기 전 마지막 수집 시각은 비어 있을 수 있다. 등록 후 실제 수신 시각을 확인한다.
 
-- 방화벽과 SELinux는 자동 변경하지 않는다. 관리 PC·Agent → 신규 서버 TCP 8000, 중앙 서버 → 장비 UDP 161은 승인된 범위에서 허용한다. PostgreSQL 5432는 외부 개방하지 않는다. 운영 접속은 승인된 TLS 프록시를 권장한다.
+- 방화벽과 SELinux는 자동 변경하지 않는다. [웹 접속 확인과 출발지별 방화벽 설정](INSTALL_ROCKY.md#netguard-web-access)에 따라 관리 PC·Agent → 신규 서버 TCP 8000, 중앙 서버 → 장비 UDP 161은 승인된 범위에서 허용한다. PostgreSQL 5432는 외부 개방하지 않는다. 운영 접속은 승인된 TLS 프록시를 권장한다.
 - Agent 설정에는 **신규 서버 주소**를 지정한다. RSS 동기화는 기본 OFF이며 폐쇄망에서는 RSS XML을 반입한다.
 - 일반 PostgreSQL에는 Timescale 자동 압축·보존이 없다. DB 용량을 관리하고 DB 덤프·역할·config·data·서비스 정의의 백업 일정을 따로 등록한다. 향후 업데이트 시 PGDG와 AppStream 혼합을 피한다.
 

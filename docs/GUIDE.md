@@ -28,6 +28,8 @@
 
 ## 플랫폼별 상세 설치 메뉴얼
 
+2026-12-13 운영 안내: [Rocky 서버 내부에서만 접속될 때](INSTALL_ROCKY.md#netguard-web-access). 서비스가 정상이어도 신규 설치기가 방화벽을 자동 개방하지는 않습니다. 승인된 접속 PC의 TCP 8000 접근을 확인한 뒤 해당 규칙만 저장합니다.
+
 | 플랫폼 | 메뉴얼 |
 |--------|--------|
 | **Windows** Server 2019/2022, Windows 10/11 | [INSTALL_WINDOWS.md](INSTALL_WINDOWS.md) |
