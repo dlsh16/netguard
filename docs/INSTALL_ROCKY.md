@@ -726,19 +726,43 @@ sudo firewall-cmd --zone=public --list-all
 
 로컬 응답이 `"status":"ok"`이고 `0.0.0.0:8000`에서 수신 중일 때만 다음 단계로 간다. 로컬에서도 실패하면 먼저 `sudo journalctl -u netguard -n 60 --no-pager`를 확인한다. 아래는 수신 인터페이스가 public 영역에 속하고, 해당 출발지를 이미 허용하는 규칙이 없을 때의 예다. 다른 영역이면 실제 적용 영역을 사용한다.
 
-1. 현지 Windows PC에서 `Test-NetConnection SERVER_IP -Port 8000`으로 출발지와 TCP 연결 상태를 확인한다. `SERVER_IP`는 서버 IPv4다. 이미 연결되면 규칙을 추가하지 말고 URL, 프록시, HTTP 응답을 확인한다.
-2. 서버에서 `PC_IP`를 승인된 **접속 PC 한 대**의 IPv4로 바꾼다. NAT 환경이면 서버가 보는 출발지와 공유 범위를 확인한다. 서버 주소나 임의의 전체 대역을 넣지 않는다.
+1. 접속할 Windows PC의 PowerShell에서 서버 IP를 입력하고 `SourceAddress`와 `TcpTestSucceeded`를 확인한다. 이미 연결되면 규칙을 추가하지 말고 URL, 프록시, HTTP 응답을 확인한다.
 
-```bash
-rule='rule family="ipv4" source address="PC_IP/32" port port="8000" protocol="tcp" accept'
-sudo firewall-cmd --zone=public --add-rich-rule="$rule"
+```powershell
+$server = Read-Host 'NetGuard server IPv4'
+Test-NetConnection $server -Port 8000 | Select-Object SourceAddress,TcpTestSucceeded
 ```
 
-3. 현지 PC에서 `curl.exe --noproxy "*" --max-time 5 http://SERVER_IP:8000/health`와 브라우저 `http://SERVER_IP:8000/`를 확인한다. 상태가 정상이고 로그인 화면이 보이면 **같은 서버 셸**에서 해당 규칙만 영구 저장한다.
+2. 서버의 Bash에서 아래 블록을 실행한다. 첫 입력은 **서버 IPv4**, 두 번째는 **접속 PC의 IPv4 한 개 또는 승인된 네트워크 주소와 /24**다. 서버의 서브넷이 곧 허용할 대역인 것은 아니다. NAT 환경에서는 서버가 보는 출발지와 공유 범위를 확인한다. `INVALID_ADDR: PC_IP/32`는 주소 대신 예시 문자열을 입력한 오류다. 이 경우 해당 규칙은 적용되지 않았다.
 
 ```bash
-sudo firewall-cmd --permanent --zone=public --add-rich-rule="$rule"
-sudo firewall-cmd --permanent --zone=public --query-rich-rule="$rule"
+unset rule
+if read -rp 'NetGuard server IPv4: ' dst &&
+   [[ " $(hostname -I) " == *" $dst "* ]] &&
+   read -rp 'Approved client IPv4 or network/24: ' src &&
+   /usr/bin/python3.12 -I -c '
+import ipaddress, sys
+try:
+    dst = ipaddress.IPv4Address(sys.argv[1])
+    src = ipaddress.IPv4Network(sys.argv[2], strict=True)
+except ValueError:
+    sys.exit(1)
+sys.exit(src.prefixlen not in (24, 32) or (src.prefixlen == 32 and dst in src))
+' "$dst" "$src"; then
+    rule="rule family=\"ipv4\" source address=\"$src\" destination address=\"$dst\" port port=\"8000\" protocol=\"tcp\" accept"
+    sudo firewall-cmd --zone=public --add-rich-rule="$rule" || unset rule
+else
+    echo '[STOP] Check server IPv4 and approved source. No rule added.'
+fi
+```
+
+3. 성공한 경우에만 1번의 Windows PowerShell에서 `curl.exe --noproxy "*" --max-time 5 "http://${server}:8000/health"`와 브라우저의 로그인 화면을 확인한다. 정상일 때만 **같은 서버 셸**에서 해당 규칙만 영구 저장한다.
+
+```bash
+if [[ -n ${rule:-} ]] && sudo firewall-cmd --zone=public --query-rich-rule="$rule"; then
+    sudo firewall-cmd --permanent --zone=public --add-rich-rule="$rule" &&
+    sudo firewall-cmd --permanent --zone=public --query-rich-rule="$rule"
+fi
 ```
 
 4. 영구 저장 전 테스트가 실패하면 이번에 새로 추가한 규칙만 `sudo firewall-cmd --zone=public --remove-rich-rule="$rule"`로 회수한다. PC의 실제 출발지, 사내망 라우팅 및 구간 방화벽의 TCP 8000 정책을 확인한다. 브라우저만 실패하면 HTTPS 강제 전환이나 프록시를 확인한다.
