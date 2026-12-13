@@ -104,9 +104,17 @@ for ((n=0; n<60; n++)); do
         ready=true
         break
     fi
+    if systemctl is-failed --quiet netguard; then break; fi
     sleep 2
 done
-[[ $ready == true ]] || fail 'NetGuard HTTP startup failed. Run journalctl -u netguard -n 100.'
+if [[ $ready != true ]]; then
+    systemctl show netguard -p ActiveState -p SubState -p Result -p ExecMainStatus -p NRestarts >&2 || true
+    if journalctl -b -u netguard -n 100 --no-pager -o cat |
+        grep -E 'PermissionError: .*/home/[^/]+/\.postgresql/postgresql\.key' >/dev/null; then
+        echo '[HINT] Check service HOME=/opt/netguard and drop-ins. Keep ProtectHome=true. See docs/OPERATIONS_ROCKY.md.' >&2
+    fi
+    fail 'NetGuard HTTP startup failed. DB already initialized; do not rerun installation. Run journalctl -u netguard -n 100 --no-pager.'
+fi
 systemctl is-active --quiet netguard
 echo '[OK] NetGuard installed; PostgreSQL and NetGuard are enabled at boot.'
 echo 'Open approved management/Agent sources to TCP 8000 separately. DB remains local.'

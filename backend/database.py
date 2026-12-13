@@ -50,6 +50,13 @@ async def init_db(*, initial_admin_hash: Optional[str] = None):
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.78','Rocky 서비스 기동 오류 수정','서비스 계정 홈이 /home 아래인 경우 asyncpg 키 경로 접근 오류 방지',
+                    $1::jsonb,'system','2026-12-13'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.78')''',
+                json.dumps(['deploy/systemd/netguard.service: HOME=/opt/netguard 지정, ProtectHome 유지',
+                            'scripts/install_rocky.sh: 기동 실패 시 상태와 DB 재초기화 금지 안내',
+                            'docs: v1.2.77 설치 중단 서버용 서비스 설정 복구 절차'],ensure_ascii=False))
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.77','Rocky Linux 10.2 폐쇄망 신규 설치','신규 서버용 배포본. 기존 운영 DB 복구와 분리',
                     $1::jsonb,'system','2026-12-13'::timestamptz
                 WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.77')''',

@@ -2,7 +2,9 @@
 
 > 이전 버전 v1.2.69 미적용 서버: [Agent 자동 연결키·업데이트·삭제 / 서버 점검 전환](AGENT_LIFECYCLE_GUIDE.md)도 확인하세요. 이전 수동 업로드 보고서 정리 작업이 최초 적용될 수 있으므로 DB와 보고서 저장소를 먼저 백업하세요. 현재 업데이트 절차는 아래 v1.2.74 안내를 따릅니다.
 
-> **배포 버전 v1.2.77 · 2026-12-13** | [Rocky Linux 10.2 x86_64 전용 폐쇄망 신규 설치 및 운영](ROCKY_10_2_v1.2.77.md). PGDG 18.7·Python 3.12 RPM과 Linux wheel을 동봉하고 DNF 로컬 저장소, 서명 확인, 빈 DB 경로 보호와 관리자 암호 직접 등록을 적용했습니다. **신규 서버 전용이며 기존 서버에 적용하지 않습니다.** 10.2는 보관판이므로 지원 버전 전환 계획을 별도 수립하세요.
+> **배포 버전 v1.2.78 · 2026-12-13** | [Rocky Linux 10.2 x86_64 폐쇄망 신규 설치](ROCKY_10_2.md). NetGuard 서비스에만 `HOME=/opt/netguard`를 지정해 asyncpg의 키 파일 경로 접근 오류를 방지하고 HTTP 기동 실패 안내를 보강했습니다. **v1.2.77에서 이미 DB를 생성한 서버는 재설치하지 말고 [서비스 복구 절차](OPERATIONS_ROCKY.md#service-home)를 확인하세요.** Agent 변경은 없습니다.
+
+> v1.2.77부터 Rocky 10.2 전용 ZIP에 PGDG 18.7·Python 3.12 RPM과 Linux wheel을 동봉하고 DNF 로컬 저장소, 서명 확인, 빈 DB 경로 보호와 관리자 암호 직접 등록을 적용했습니다. 10.2는 보관판이므로 지원 버전 전환 계획을 별도 수립하세요.
 
 > **기존 서버 복구와 Windows 배포:** [v1.2.76 설치 및 복구](DEPLOYMENT_v1.2.76.md). v1.2.76의 OS 설치 파일 별도 준비 안내는 v1.2.77 Rocky 전용 ZIP에 적용되지 않습니다. v1.2.75 폐기는 유지합니다.
 
@@ -29,7 +31,7 @@
 | 플랫폼 | 메뉴얼 |
 |--------|--------|
 | **Windows** Server 2019/2022, Windows 10/11 | [INSTALL_WINDOWS.md](INSTALL_WINDOWS.md) |
-| **Rocky Linux 10.2 x86_64 신규** | [v1.2.77 설치·운영](ROCKY_10_2_v1.2.77.md) |
+| **Rocky Linux 10.2 x86_64 신규** | [v1.2.78 설치·운영](ROCKY_10_2.md) |
 | **Rocky Linux 이전 설치 이력** | [INSTALL_ROCKY.md](INSTALL_ROCKY.md) |
 | **현재 RSS 보안 업데이트 권고 / 점검 HTML** | [HTML_RSS_UPDATE_v1.2.74.md](HTML_RSS_UPDATE_v1.2.74.md) |
 | **구버전 참고: CVE/NVD 운영** | [CVE_NVD_UPDATE_GUIDE.md](CVE_NVD_UPDATE_GUIDE.md) |

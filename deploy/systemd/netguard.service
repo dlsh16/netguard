@@ -11,6 +11,8 @@ Type=simple
 User=netguard
 Group=netguard
 WorkingDirectory=/opt/netguard/backend
+# Keep asyncpg's optional ~/.postgresql lookups outside protected /home.
+Environment=HOME=/opt/netguard
 Environment=PYTHONPATH=/opt/netguard/backend
 Environment=PYTHONUNBUFFERED=1
 Environment=NETGUARD_LOG_DIR=/opt/netguard/logs

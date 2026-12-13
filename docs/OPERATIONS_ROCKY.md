@@ -1,6 +1,46 @@
 # Rocky Linux 운영 메뉴얼
 
-> **2026-12-13 · v1.2.77** | [Rocky 10.2 x86_64 전용 신규 설치 및 운영](ROCKY_10_2_v1.2.77.md). 동봉한 로컬 RPM 저장소와 Linux wheel을 사용합니다. 신규 서버에서만 압축 해제 후 `sudo bash scripts/install_rocky.sh`를 실행합니다. 두 서비스의 자동 시작과 실제 측정 시각을 각각 확인합니다. 신규 DB는 PGDG 18.7 일반 PostgreSQL이며 백업과 보존은 별도 운영합니다. 10.2는 지원 종료된 보관판입니다. 기존 장애 서버는 [v1.2.76 복구 문서](DEPLOYMENT_v1.2.76.md)를 참조하고 신규 설치기를 실행하지 않습니다. 아래는 과거 버전 이력입니다.
+<a id="service-home"></a>
+
+## Rocky 10.2 신규 설치 후 NetGuard 기동 실패
+
+v1.2.77에서 PostgreSQL 초기화와 서비스 등록을 마친 뒤 `NetGuard HTTP startup failed`로 중단되면 먼저 아래를 확인한다.
+
+```bash
+sudo systemctl show netguard -p ActiveState -p SubState -p Result -p ExecMainStatus -p NRestarts -p ProtectHome
+sudo journalctl -u netguard -n 100 --no-pager -o cat
+```
+
+**적용 조건:** 로컬 일반 PostgreSQL을 쓰는 신규 설치에서 `asyncpg`의 `PermissionError: [Errno 13] Permission denied: '/home/netguard/.postgresql/postgresql.key'`가 확인된 경우에만 아래를 실행한다. 원격 DB나 별도 클라이언트 인증서를 사용하는 서버에는 적용하지 않는다.
+
+asyncpg는 선택적 키의 존재 여부를 홈 디렉터리에서 확인한다. [systemd ProtectHome](https://man7.org/linux/man-pages/man5/systemd.exec.5.html)으로 격리한 `/home`을 참조하면 키가 없어도 조회가 실패할 수 있다. `ProtectHome=true`와 DB 보안 설정을 유지하고 NetGuard 서비스의 HOME만 변경한다. 키 생성, 권한 완화, 계정 홈 변경, PostgreSQL 재시작, DB 초기화 및 재설치는 필요 없다.
+
+```bash
+sudo bash <<'SH'
+set -eu
+d=/etc/systemd/system/netguard.service.d
+mkdir -p "$d"
+f="$d/90-netguard-home.conf"
+if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+    (set -C; printf '%s\n' '[Service]' 'Environment=HOME=/opt/netguard' > "$f")
+fi
+if [ -L "$f" ] || ! cmp -s "$f" <(printf '%s\n' '[Service]' 'Environment=HOME=/opt/netguard'); then
+    echo "[STOP] Check existing drop-in: $f"
+    exit 1
+fi
+systemctl daemon-reload
+systemctl reset-failed netguard
+systemctl restart netguard
+curl --noproxy '*' --retry 12 --retry-delay 2 --retry-connrefused --max-time 5 -fsS http://127.0.0.1:8000/health
+echo
+systemctl is-active postgresql-18 netguard
+systemctl is-enabled postgresql-18 netguard
+SH
+```
+
+정상 기준은 `"status":"ok"`, 두 서비스 모두 `active`, 자동 시작은 각각 `enabled`이다. 설정만 복구하면 앱 버전은 `1.2.77`로 유지된다. 새 설치본 v1.2.78에는 같은 HOME이 기본 적용되므로 위 파일을 따로 만들 필요가 없다. 실패 시 재설치하지 말고 최신 로그의 마지막 예외를 확인한다. 설정 파일 원문·토큰·개인 키는 공유하지 않는다.
+
+> **2026-12-13 · v1.2.78** | [Rocky 10.2 x86_64 전용 신규 설치 및 운영](ROCKY_10_2.md). 동봉한 로컬 RPM 저장소와 Linux wheel을 사용합니다. 신규 서버에서만 압축 해제 후 `sudo bash scripts/install_rocky.sh`를 실행합니다. 두 서비스의 자동 시작과 실제 측정 시각을 각각 확인합니다. 신규 DB는 PGDG 18.7 일반 PostgreSQL이며 백업과 보존은 별도 운영합니다. 10.2는 지원 종료된 보관판입니다. 기존 운영 DB 패키지 혼재 장애는 [v1.2.76 복구 문서](DEPLOYMENT_v1.2.76.md)를 참조하고 신규 설치기를 실행하지 않습니다. 아래는 과거 버전 이력입니다.
 
 > **v1.2.75 폐기 유지:** v1.2.76은 v1.2.74 소스를 기준으로 작성했습니다. 이미 폐기 버전을 적용했다면 [복원 절차](SOFTWARE_VERSION_REFRESH_v1.2.75.md)를 확인합니다.
 

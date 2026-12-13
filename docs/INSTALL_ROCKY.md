@@ -3,7 +3,9 @@
 
 # Rocky Linux 설치 및 운영 메뉴얼
 
-> **2026-12-13 · v1.2.77** | [Rocky 10.2 x86_64 전용 신규 설치 및 운영](ROCKY_10_2_v1.2.77.md). 동봉한 로컬 RPM 저장소와 Linux wheel을 사용합니다. 신규 서버에서만 압축 해제 후 `sudo bash scripts/install_rocky.sh`를 실행합니다. 두 서비스의 자동 시작과 실제 측정 시각을 각각 확인합니다. 신규 DB는 PGDG 18.7 일반 PostgreSQL이며 백업과 보존은 별도 운영합니다. 10.2는 지원 종료된 보관판입니다. 기존 장애 서버는 [v1.2.76 복구 문서](DEPLOYMENT_v1.2.76.md)를 참조하고 신규 설치기를 실행하지 않습니다. 아래는 과거 버전 이력입니다.
+> **설치 도중 HTTP 기동 실패:** `/home/netguard/.postgresql/postgresql.key` 접근 거부는 [서비스 HOME 복구](OPERATIONS_ROCKY.md#service-home)로 조치합니다. DB 초기화나 설치기 재실행은 하지 않습니다.
+
+> **2026-12-13 · v1.2.78** | [Rocky 10.2 x86_64 전용 신규 설치 및 운영](ROCKY_10_2.md). 동봉한 로컬 RPM 저장소와 Linux wheel을 사용합니다. 신규 서버에서만 압축 해제 후 `sudo bash scripts/install_rocky.sh`를 실행합니다. 두 서비스의 자동 시작과 실제 측정 시각을 각각 확인합니다. 신규 DB는 PGDG 18.7 일반 PostgreSQL이며 백업과 보존은 별도 운영합니다. 10.2는 지원 종료된 보관판입니다. 기존 운영 DB 패키지 혼재 장애는 [v1.2.76 복구 문서](DEPLOYMENT_v1.2.76.md)를 참조하고 신규 설치기를 실행하지 않습니다. 아래는 과거 버전 이력입니다.
 
 > **v1.2.75 폐기 유지:** v1.2.76은 v1.2.74 소스를 기준으로 작성했습니다. 이미 폐기 버전을 적용했다면 [복원 절차](SOFTWARE_VERSION_REFRESH_v1.2.75.md)를 확인합니다.
 
