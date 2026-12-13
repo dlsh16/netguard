@@ -38,17 +38,25 @@ async def close_db_pool():
         _pool = None
 
 
-async def init_db():
+async def init_db(*, initial_admin_hash: Optional[str] = None):
     """Create TimescaleDB hypertables and supporting tables."""
     pool = await get_db_pool()
     async with pool.acquire() as conn:
         await conn.execute("SELECT pg_advisory_lock(hashtext('netguard_schema_init'));")
         try:
-            await _init_db_locked(conn)
+            await _init_db_locked(conn, initial_admin_hash=initial_admin_hash)
             from operations_schema import init_operations_schema
             await init_operations_schema(conn)
             from retire_uploads import retire_manual_reports
             await retire_manual_reports(conn)
+            await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
+                SELECT 'v1.2.77','Rocky Linux 10.2 폐쇄망 신규 설치','신규 서버용 배포본. 기존 운영 DB 복구와 분리',
+                    $1::jsonb,'system','2026-12-13'::timestamptz
+                WHERE NOT EXISTS(SELECT 1 FROM changelog WHERE version='v1.2.77')''',
+                json.dumps(['scripts/collect_rocky102.py, build_release.py: Rocky 10.2 x86_64 RPM 저장소와 Linux wheel 동봉',
+                            'scripts/install_rocky.sh, install_prerequisites_rocky.sh: PGDG 18.7 공급원·버전 확인 및 기존 DB 보호',
+                            'scripts/bootstrap_server.py, backend/database.py: 최초 관리자 암호를 계정 생성 시 직접 반영',
+                            'docs: Rocky 신규 설치, 운영 및 업데이트 안내'],ensure_ascii=False))
             await conn.execute('''INSERT INTO changelog(version,title,body,changes,created_by,released_at)
                 SELECT 'v1.2.76','신규 설치 안전장치 및 DB 복구 도구','v1.2.75 폐기 유지. Agent 수집 기능 변경 없음',
                     $1::jsonb,'system','2026-12-12'::timestamptz
@@ -97,7 +105,7 @@ async def init_db():
             await conn.execute("SELECT pg_advisory_unlock(hashtext('netguard_schema_init'));")
 
 
-async def _init_db_locked(conn):
+async def _init_db_locked(conn, *, initial_admin_hash: Optional[str] = None):
     """Initialize schema while holding the process-wide DB advisory lock."""
     # TimescaleDB extension (optional ??plain PostgreSQL works without it)
     try:
@@ -404,8 +412,8 @@ async def _init_db_locked(conn):
         await conn.execute("""
             INSERT INTO users (username, password_hash, full_name, role)
             VALUES ('admin', $1, '시스템 관리자', 'admin')
-        """, hash_password("admin1234!"))
-        logger.info("Default admin user created (username: admin / password: admin1234!)")
+        """, initial_admin_hash or hash_password("admin1234!"))
+        logger.info("Initial administrator account created")
 
     # ?? Seed: initial changelog ?????????????????????????????????????????????
     cl_count = await conn.fetchval("SELECT COUNT(*) FROM changelog")

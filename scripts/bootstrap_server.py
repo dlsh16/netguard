@@ -45,7 +45,9 @@ def create_database(args):
 
 
 async def initialize_schema():
-    password = os.environ.get('NETGUARD_SETUP_ADMIN_PASSWORD', '')
+    password = os.environ.pop('NETGUARD_SETUP_ADMIN_PASSWORD', '')
+    if any(name.startswith('NETGUARD_DB_') for name in os.environ):
+        raise RuntimeError('Refusing to override the local bootstrap DB with inherited environment settings.')
     if len(password) < 12:
         raise RuntimeError('Set an initial administrator password of at least 12 characters.')
     sys.path.insert(0, str(ROOT / 'backend'))
@@ -56,11 +58,7 @@ async def initialize_schema():
         async with pool.acquire() as conn:
             if await conn.fetchval("SELECT to_regclass('public.users') IS NOT NULL"):
                 raise RuntimeError('Existing users table: schema bootstrap refused.')
-        await init_db()
-        async with pool.acquire() as conn:
-            result = await conn.execute("UPDATE users SET password_hash=$1 WHERE username='admin'", hash_password(password))
-            if result != 'UPDATE 1':
-                raise RuntimeError('Initial admin password was not assigned.')
+        await init_db(initial_admin_hash=hash_password(password))
     finally:
         await close_db_pool()
 

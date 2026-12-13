@@ -44,7 +44,7 @@ logger = logging.getLogger('netguard')
 
 app = FastAPI(
     title="NetGuard SNMP Dashboard API",
-    version="1.2.76",
+    version="1.2.77",
     docs_url="/api/docs",
     redoc_url=None
 )

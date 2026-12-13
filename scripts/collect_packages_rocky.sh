@@ -6,6 +6,13 @@ source /etc/os-release
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 out=${1:?Usage: bash collect_packages_rocky.sh /path/to/new/offline-bundle}
 [[ ! -e $out ]] || { echo '[STOP] Output directory already exists. Use a new directory.'; exit 1; }
+if [[ $VERSION_ID == 10.2 ]]; then
+    # Do not resolve 10.2 against a moving Rocky 10 mirror or a newer PGDG release.
+    python3 "$root/scripts/collect_rocky102.py" "$out"
+    python3 "$root/scripts/collect_python_wheels.py" --target linux --output "$out/offline"
+    echo "[DOWNLOADED] $out/offline. Keep cache/ outside the distribution."
+    exit 0
+fi
 command -v python3 >/dev/null
 command -v dnf >/dev/null
 mkdir -p "$out/rpm"
@@ -16,7 +23,9 @@ for package in postgresql18 postgresql18-libs postgresql18-server postgresql18-c
     pg+=("$candidate")
 done
 # --alldeps includes dependencies that happen to be installed on the download host.
-dnf download --resolve --alldeps --destdir "$out/rpm" "${pg[@]}" python3.12 python3.12-pip curl
+python_packages=(python3.12 python3.12-pip)
+if [[ ${VERSION_ID%%.*} == 10 ]]; then python_packages=(python3 python3-pip python3-pip-wheel); fi
+dnf download --resolve --alldeps --destdir "$out/rpm" "${pg[@]}" "${python_packages[@]}" curl
 python3 - "$out" "$ID" "$VERSION_ID" "$(uname -m)" <<'PY'
 import hashlib, json, pathlib, sys
 root = pathlib.Path(sys.argv[1])
